@@ -3,7 +3,8 @@ FROM node:24 AS build
 ENV NEXT_TELEMETRY_DISABLED=1
 WORKDIR /app
 COPY package.json package-lock.json .npmrc ./
-RUN npm ci
+# npm skips an optional download that fails and says nothing. Stop here if the picture library did not arrive.
+RUN npm ci && node -e "require('sharp')"
 COPY . .
 RUN npm run build && npm prune --omit=dev
 

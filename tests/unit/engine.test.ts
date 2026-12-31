@@ -4,7 +4,8 @@ import { claim } from "../../src/engine/claim.ts";
 import { commission, earnings, rateFor } from "../../src/engine/commission.ts";
 import { addDays, addWorkingDays, daysWithoutSundays, isHoliday, monthEnd } from "../../src/engine/dates.ts";
 import { type Ending, laws, type Owed } from "../../src/engine/law.ts";
-import { cents, percentOf } from "../../src/engine/money.ts";
+import { cents, dollars, percentOf } from "../../src/engine/money.ts";
+import { lateWords } from "../../src/product/letters.ts";
 import type { Line, Order, Quote, Terms } from "../../src/engine/types.ts";
 
 const terms = (t: Partial<Terms> = {}): Terms => ({ rates: [{ pct: 5 }], split: 100, earned: "shipped", pays: { days: 30, from: "month-end" }, tail: { orders: "all" }, ...t });
@@ -126,5 +127,37 @@ describe("what is owed when a line ends", () => {
   });
   it("never hides a return or an overpayment", () => { expect(run([order({ shipments: [ship("a", "2026-09-10", 1_000_000), ship("b", "2026-10-20", -200_000)] })])).toMatchObject({ owed: 50_000, decide: -10_000 }); });
   it("keeps the penalty apart from the commission", () => { const c = run([order({ shipments: [ship("a", "2026-09-10", 1_000_000)] })], undefined, { state: "SC" }); expect(c.owed).toBe(50_000); expect(c.most).toBe(150_000); });
+  describe("payments that came after the end", () => {
+    // Two orders of $1,000.00 commission each, both earned before the end. What each law names for what is unpaid, as a share of it.
+    const two = ["2026-09-10", "2026-09-11"].map((d, i) => order({ id: `o${i + 1}`, no: `${i + 1}`, shipments: [{ ...ship(`s${i}`, d, 2_000_000), paidOn: "2026-09-25" }] }));
+    // `silent`: the agreement names no pay day, which is the only case with a daily penalty in Minnesota.
+    const cases = [
+      { state: "AZ", day: "2026-11-13", today: "2026-12-31", share: 3, replaces: true }, { state: "MD", day: "2026-12-14", today: "2026-12-31", share: 3, replaces: true }, { state: "SC", day: "2026-10-30", today: "2026-12-31", share: 3, replaces: false },
+      { state: "KS", day: "2026-11-01", today: "2026-11-09", share: 0.07, replaces: false }, { state: "MN", day: "2026-10-07", today: "2026-10-10", share: 0.2, replaces: false, silent: true },
+    ];
+    for (const { state, day, today, share, replaces, silent } of cases) {
+      const go = (payments: { on: string; amount: number }[]) => claim({ terms: terms(), orders: two, quotes: [], results: check(two.flatMap((o) => earnings(terms(), o)).map((e) => (silent ? { ...e, due: null } : e)), [], "2026-12-31").results, ending: { ...base, noticeEnd: null }, state, today, payments });
+      it(`${state}: counts only what is still unpaid`, () => {
+        const none = go([]); expect(none).toMatchObject({ owed: 200_000, overdue: 200_000, most: Math.round(200_000 * share), paidLate: 0 }); expect(none.items.map((i) => i.lawBy)).toEqual([day, day]); expect(none.items[0]!.late!.replaces).toBe(replaces);
+        // Part paid, on the law's day and the day after it. The sum is the same, but only the second came late.
+        expect(go([{ on: day, amount: 150_000 }])).toMatchObject({ owed: 200_000, overdue: 50_000, most: Math.round(50_000 * share), paidLate: 0 });
+        expect(go([{ on: addDays(day, 1), amount: 150_000 }])).toMatchObject({ overdue: 50_000, most: Math.round(50_000 * share), paidLate: 150_000 });
+        expect(go([{ on: addDays(day, 1), amount: 60_000 }, { on: day, amount: 90_000 }])).toMatchObject({ overdue: 50_000, most: Math.round(50_000 * share), paidLate: 60_000 });
+        for (const on of [day, addDays(day, 1)]) { const all = go([{ on, amount: 200_000 }]); expect(all).toMatchObject({ overdue: 0, most: 0, paidLate: on === day ? 0 : 200_000 }); expect(lateWords(laws[state]!, all)).toBeNull(); }
+        expect(go([{ on: day, amount: 999_999 }])).toMatchObject({ overdue: 0, most: 0 });
+        expect(lateWords(laws[state]!, go([{ on: day, amount: 150_000 }]))).toBe(replaces ? "up to $1,500.00 in place of the $500.00 that is still overdue" : `up to ${dollars(Math.round(50_000 * share))} on top of the commission`);
+      });
+    }
+    it("goes first against what is overdue, then against what has been due longest", () => {
+      const next = order({ id: "o3", no: "3", shipments: [{ ...ship("n", "2026-12-20", 2_000_000), paidOn: null }] }), all = [next, ...two], left = (state: string | null, amount: number) => claim({ terms: terms(), orders: all, quotes: [], results: check(all.flatMap((o) => earnings(terms(), o)), [], "2026-12-31").results, ending: { ...base, noticeEnd: null }, state, today: "2026-12-31", payments: [{ on: "2026-12-30", amount }] });
+      for (const s of ["MD", null]) expect(left(s, 150_000).items.map((i) => [i.result.earning.orderNo, i.left])).toEqual([["3", 100_000], ["1", 0], ["2", 50_000]]);
+      // Kansas has no penalty for an order that shipped later, even when it is due.
+      expect(left("KS", 200_000)).toMatchObject({ owed: 300_000, overdue: 0, most: 0 }); expect(left("KS", 250_000).items[0]!.left).toBe(50_000);
+    });
+    it("is never more than what is left, also when a return was counted in", () => {
+      const back = order({ id: "r", no: "9", shipments: [ship("r1", "2026-09-12", -600_000)] }), all = [...two, back], c = claim({ terms: terms(), orders: all, quotes: [], results: check(all.flatMap((o) => earnings(terms(), o)), [], "2026-12-31").results, ending: { ...base, noticeEnd: null }, state: "MD", today: "2026-12-31", choices: { "r:r1": "in" }, payments: [{ on: "2026-12-30", amount: 50_000 }] });
+      expect(c).toMatchObject({ owed: 170_000, overdue: 120_000, most: 360_000 });
+    });
+  });
   it("uses no law unless the state was confirmed", () => { const c = run([order({ shipments: [ship("a", "2026-09-10", 1_000_000)] })]); expect(c.law).toBeNull(); expect(c.items[0]).toMatchObject({ lawBy: null, late: null, due: "2026-10-30" }); });
 });

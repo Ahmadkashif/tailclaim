@@ -15,6 +15,8 @@ export type Law = {
   payBy(o: Owed, e: Ending): string | null;
   /** What the law allows if it is not paid, as of a day. Null when it allows nothing yet or nothing at all. */
   late(o: Owed, e: Ending, today: string): Late | null;
+  /** What the text says about money that came after the law's day. Where it does not settle it, we show the lower figure and say so. */
+  paidLate: string;
   /** Said beside the claim and in the notes for the lawyer. */
   mind: string[];
   /** Days of written notice before going to court. */
@@ -32,6 +34,7 @@ const arizona: Law = {
   says: ["Commission due by the end of the line must be paid within 30 days after it.", "Commission that becomes due later must be paid within 14 days after it becomes due.", "A principal who does not pay is liable for three times the unpaid commission. The side that wins gets costs and reasonable attorney fees."],
   payBy: (o, e) => { const due = o.earning.due ?? o.earning.earned; return due === null ? null : due <= e.end ? addDays(e.end, 30) : addDays(due, 14); },
   late(o, e, today) { return passed(this.payBy(o, e), today) ? times3(o, true, "Three times the unpaid commission") : null; },
+  paidLate: "The law speaks of three times the unpaid commission owed. It does not say whether commission paid late still counts, so we show the lower figure, on what is unpaid today. Ask a lawyer about the rest.",
   mind: ["Taking a part payment does not give up the rest, unless you sign a final settlement.", "If you lose, you may have to pay the principal's attorney."],
 };
 
@@ -47,6 +50,7 @@ const kansas: Law = {
     const days = Math.min(100, daysWithoutSundays(by!, today));
     return days ? { most: Math.round((o.unpaid * days) / 100), replaces: false, words: `1% a day for ${days} ${days === 1 ? "day" : "days"}, if the principal knew` } : null;
   },
+  paidLate: "The law counts 1% of the unpaid commission for each day it stays unpaid. It does not say what happens to the days before a part payment, so we show the lower figure, on what is unpaid today. Ask a lawyer about the rest.",
   mind: ["The penalty needs proof that the principal knew.", "If the amount is disputed, the principal must still pay the part it agrees on within the 30 days."],
 };
 
@@ -57,6 +61,7 @@ const maryland: Law = {
   says: ["Commission due under a contract that ended must be paid within 45 days after the day it would have been due had the contract gone on.", "If it is not, you can sue for up to three times the commission owed. A court that finds for you must add reasonable attorney fees and costs."],
   payBy: (o) => { const due = o.earning.due ?? o.earning.earned; return due ? addDays(due, 45) : null; },
   late(o, e, today) { return passed(this.payBy(o, e), today) ? times3(o, true, "Up to three times the commission owed") : null; },
+  paidLate: "The law speaks of three times the commission the principal owes. It does not say whether commission paid late still counts, so we show the lower figure, on what is unpaid today. Ask a lawyer about the rest.",
   mind: ["The written notice must come at least 10 days before the court case."], noticeBeforeCourt: 10,
 };
 
@@ -76,6 +81,7 @@ const minnesota: Law = {
     const days = Math.min(15, daysBetween(by!, today));
     return { most: Math.round((o.unpaid * days) / 15), replaces: false, words: `One fifteenth a day for ${days} ${days === 1 ? "day" : "days"}, counted from the day you asked for it` };
   },
+  paidLate: "The law counts the penalty on what is still unpaid when the penalty is set. Commission that has been paid, even late, is not in the figure.",
   mind: ["The law also asks for a good reason and 90 days' written notice before a line is ended. Ask your lawyer whether that was done.", "The three days and the penalty depend on asking for the money. Keep proof of when you asked."],
 };
 
@@ -86,6 +92,7 @@ const southCarolina: Law = {
   says: ["When the contract ends for any reason, the principal must pay all commission that has come due or will come due under it, as the contract says.", "If it does not, it owes that amount, attorney fees and court costs, and punitive damages of up to three times the commission due."],
   payBy: (o) => o.earning.due,
   late(o, e, today) { return passed(this.payBy(o, e), today) ? times3(o, false, "Punitive damages of up to three times the commission due") : null; },
+  paidLate: "The law speaks of three times the commission due. It does not say whether commission paid late still counts, so we show the lower figure, on what is unpaid today. Ask a lawyer about the rest.",
   mind: ["If a court finds a claim frivolous, the agency pays the principal's attorney fees and costs."],
 };
 

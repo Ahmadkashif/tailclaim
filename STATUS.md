@@ -11,23 +11,23 @@ Version 0.1, 2026-12-31. Each line of "Done means" in `docs/PRODUCT.md`, with it
 | 5 | The list at the end follows the agreement: orders before the end, a shipping limit, quotes won later | `tests/unit/engine.test.ts`, "keeps to the shipping limit", "follows a quote that became an order" |
 | 6 | An unclear order is not counted until a named person decides | `tests/api/claim.test.ts`; the browser test "a silent agreement leaves the order to the owner" |
 | 7 | Deadlines and penalties only for states whose law was read at its source | `tests/unit/engine.test.ts`, one test for each of the five states, and "every law has its source" |
-| 8 | A possible penalty is kept apart from the commission | `tests/unit/engine.test.ts`, "keeps the penalty apart from the commission" |
+| 8 | A possible penalty is kept apart from the commission | `tests/unit/engine.test.ts`, "keeps the penalty apart from the commission", and "payments that came after the end": part and full payment, on the law's day and after it, for each of the five states. `tests/api/claim.test.ts` reads the sum in the letter |
 | 9 | The letter and schedule agree to the cent and are marked as a draft | `tests/api/claim.test.ts`; the browser journey reads the words inside both PDFs |
 | 10 | Payments bring down what is left, and history shows who did what | The browser journey |
 | 11 | One workspace never sees another's records | `tests/api/isolation.test.ts`, every route |
 | 12 | Everything can be exported and deleted | `tests/api/accounts.test.ts`, and in the browser |
 
 ## Checked from a clean copy, 2026-12-31
-The folder was copied without build output, installed from the lock file and run again. On the first run one browser journey failed on both screen sizes, because the test looked for a field by words that two fields share. The test was corrected and all 18 were run again on the same build.
+The folder was copied without build output, installed from the lock file and run again. It was run again after the fix below. On that run the Docker build failed once, because npm had skipped a picture library download without saying so. The build now stops at that step if it happens, and a full rebuild passed.
 
 | Check | Result |
 |---|---|
 | Dependency audit | 0 known problems |
 | Types | no errors |
-| Unit and API tests | 105 of 105 pass |
+| Unit and API tests | 113 of 113 pass |
 | Browser tests, laptop and phone at 360 px, with accessibility checks | 18 of 18 pass |
 | Lighthouse, home, phone and laptop | 100 performance, accessibility, best practices and search |
-| Lighthouse, pricing, method and state laws | 97 to 100 performance, 100 for the rest |
+| Lighthouse, pricing, method and state laws | 96 to 100 performance, 100 for the rest. Pricing on a phone scored 89 once on a busy machine, then 99, 96 and 100 |
 | Home page size | 239 KB before pictures, 40 KB of pictures |
 | File types: PDF, Excel, CSV, text, JPEG, PNG, WebP | the same statement is read right from each (`tests/api/claim.test.ts`) |
 | Docker | builds, answers its health check, and takes the made-up statement as a PDF and as a picture |
@@ -38,6 +38,8 @@ The folder was copied without build output, installed from the lock file and run
 - Five states only. The official sites of New York, California, North Carolina and New Hampshire refused our automated visits. Thirteen more, such as Illinois and Texas, did not answer. For those the claim rests on the agreement alone and says so.
 - **No lawyer has read** the state summaries, the letter or the schedule.
 - Rate steps go by the size of one order, not by sales over a year.
+- A payment is not tied to an order. It goes first against what the law calls overdue, then against what has been due longest. The claim says so.
+- Four of the five laws do not say whether commission paid late still counts towards the penalty. The app shows the lower figure, on what is still unpaid, and says to ask a lawyer. Minnesota's law counts only what is still unpaid.
 - One page is read at a time on a server. A photo takes about 10 seconds.
 - The Minnesota rule counts from the day the rep asks for the money. The app reminds the user but does not record that day.
 
@@ -50,8 +52,11 @@ The folder was copied without build output, installed from the lock file and run
 - [ ] `CONTACT_EMAIL`, `AUTH_SECRET`, `APP_URL`, `SMTP_URL` and the Stripe keys. Without Stripe keys the app takes no money and says so.
 - [ ] An encrypted disk and daily backups on the server.
 
+## Fixed after the first release, 2026-12-31
+The most a law may add was worked out on the full commission, even after a payment had come in. In the sample it said up to $14,215.50 when $3,238.50 was left. It now says up to $9,715.50. The letter had the same fault. A letter saved before this fix keeps its old words: make it again. The sample letter also counted an order as overdue before its day, and no longer does.
+
 ## Changed in the shared parts
-The isolation test makes a principal where it made a note. The Docker file also copies `.npmrc` and switches off usage data from the reading library. Nothing in `src/server` was changed.
+The isolation test makes a principal where it made a note. The Docker file also copies `.npmrc` and switches off usage data from the reading library, and it checks that the picture library arrived. Nothing in `src/server` was changed.
 
 ## Usage data
 Next.js, the Stripe library and `onnxruntime-node` can send usage data. All three are switched off (`tests/api/usage-data.test.ts`, `tests/unit/telemetry.test.ts`).

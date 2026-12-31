@@ -26,7 +26,7 @@ Rep software is built for larger agencies with inside staff. We serve the owner 
 5. The end-of-line list follows the agreement's own words: orders before the end date, a shipping limit, quotes won later.
 6. An order the agreement does not clearly cover is never counted as owed until a named person decides.
 7. Deadlines and penalties appear only for states whose law we read on the state's own website, with a link, and the test for each covers an ordinary case. Other states get the contract claim and a plain sentence saying the law is not covered.
-8. A possible penalty is always kept apart from the commission owed, and "up to" stays "up to".
+8. A possible penalty is always kept apart from the commission owed, and "up to" stays "up to". It is worked out only on what is still unpaid, never on money that has come in.
 9. The letter and schedule agree to the cent, name the agreement's words, accuse nobody of a crime, and carry "Draft for review by an attorney".
 10. Payments received reduce what is left, and history shows who changed what.
 11. One workspace never sees another's records.

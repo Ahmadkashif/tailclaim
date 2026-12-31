@@ -182,7 +182,7 @@ export function book(ws: W, principalId: string, on = today()) {
   const open = checked.results.filter((r) => (r.state === "short" || r.state === "missing") && !["settled", "dropped"].includes(said.get(r.earning.id)?.choice ?? ""));
   const payments = ws.data.list<PaymentRow>("payment", { where, order: "received_on", limit: ALL }), received = payments.reduce((n, x) => n + x.amount, 0);
   const choices: Choices = Object.fromEntries(decisions.filter((d) => d.kind === "claim").map((d) => [d.key, d.choice as "in" | "out"]));
-  const ended = p.ended_on ? claim({ terms, orders, quotes, results: checked.results, today: on, choices, state: p.law_fits ? p.law_state : null, ending: { end: p.ended_on, by: p.ended_by!, noticeDays: p.notice_on ? daysBetween(p.notice_on, p.ended_on) : null, noticeEnd: p.notice_end, handledMoney: !!p.handled_money } }) : null;
+  const ended = p.ended_on ? claim({ terms, orders, quotes, results: checked.results, today: on, choices, payments: payments.map((x) => ({ on: x.received_on, amount: x.amount })), state: p.law_fits ? p.law_state : null, ending: { end: p.ended_on, by: p.ended_by!, noticeDays: p.notice_on ? daysBetween(p.notice_on, p.ended_on) : null, noticeEnd: p.notice_end, handledMoney: !!p.handled_money } }) : null;
   const paid = lines.reduce((n, l) => n + l.commission, 0);
   return { p, terms, words: wordsOf(p), orders, quotes, statements, through, lines, from, checked: { ...checked, loose }, open, openShort: open.reduce((n, r) => n + r.short, 0), looseShort: loose.reduce((n, l) => n + Math.max(0, l.alone?.short ?? 0), 0), said, decisions, payments, received, claim: ended, left: ended ? Math.max(0, ended.owed - received) : 0, paid };
 }

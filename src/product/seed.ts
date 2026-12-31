@@ -81,7 +81,7 @@ export function seedSample({ data }: { id: string; data: Scoped }) {
   ]);
   statement(orrin, "Orrin statement 1", month(6)); statement(orrin, "Orrin statement 2", month(5)); statement(orrin, "Orrin statement 3", month(4)); statement(orrin, "Orrin statement 4", month(3), (l) => l.slice(0, 1));
   data.update("principal", orrin, { ended_on: end, ended_by: "principal", notice_on: addDays(end, -30), notice_end: end, law_state: "MD", law_fits: 1, law_by: WHO });
-  const o = book(ws, orrin), dated = addDays(now, -20);
+  const dated = addDays(now, -20), o = book(ws, orrin, dated);
   data.insert("letter", { principal_id: orrin, dated, body: letterBody(o, { agency: AGENCY, signer: WHO, dated }), schedule: scheduleOf(o, AGENCY), owed: o.left, sent_on: addDays(now, -19), tracking: "Made-up number 0000" });
   data.insert("payment", { id: randomUUID(), principal_id: orrin, received_on: addDays(now, -5), amount: 150_000, note: "First payment after the letter (made up)" });
 
