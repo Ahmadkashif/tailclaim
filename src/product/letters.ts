@@ -26,13 +26,13 @@ export function scheduleOf(b: Fact, agency: string): Schedule {
 export function lateWords(law: Law, c: Claim): string | null {
   const late = c.items.filter((i) => i.late);
   if (!late.length) return null;
-  return late.every((i) => i.late!.replaces) ? `up to ${dollars(c.most)} in place of the ${dollars(late.reduce((n, i) => n + i.unpaid, 0))} that is overdue` : `up to ${dollars(c.most)} on top of the commission`;
+  return late.every((i) => i.late!.replaces) ? `up to ${dollars(c.most)} in place of the ${dollars(c.overdue)} that is still overdue` : `up to ${dollars(c.most)} on top of the commission`;
 }
 
 export function letterBody(b: Fact, x: { agency: string; signer: string; dated: string }): string {
   const { p, words } = b, c = b.claim!, law = c.law ? laws[c.law]! : null, owed = c.items.filter((i) => i.group === "owed"), later = c.items.filter((i) => i.group === "later");
   const pay = addDays(x.dated, 14), quoted = [["The agreement says when commission is earned", words.earned], ["It says when commission is paid", words.pays], ["It says about orders after the end", words.tail], ["It says about quotes", words.quotes]].filter(([, w]) => w?.trim()).map(([a, w]) => `${a}: "${w!.trim()}"`);
-  const by = owed.map((i) => i.lawBy).filter((d): d is string => !!d).sort(), late = law && lateWords(law, c);
+  const by = owed.filter((i) => i.left > 0).map((i) => i.lawBy).filter((d): d is string => !!d).sort(), late = law && lateWords(law, c);
   return [
     long(x.dated), "", p.contact, p.name, ...p.address.split("\n"), "",
     `Re: Commission owed to ${x.agency}${p.agreement_date ? ` under our agreement of ${long(p.agreement_date)}` : ""}`, "",

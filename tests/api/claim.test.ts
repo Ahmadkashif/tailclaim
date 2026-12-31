@@ -122,6 +122,26 @@ it("makes a letter and a schedule that agree to the cent, marked as a draft", as
   expect((await p.call("DELETE", `/api/letters/${letter.id}`)).status).toBe(409);
 }, 30_000);
 
+it("works out the law's most on what is still unpaid, on the claim and in the letter's files", async () => {
+  const { p, at } = await make();
+  await p.ok("POST", `${at}/orders`, order("1", { amount: 9_477_000, shipments: [{ shipped_on: "2026-02-05", invoice: "I-1", amount: 9_477_000 }] }));
+  await p.ok("PUT", `${at}/end`, { ...ending, law_state: "MD", law_fits: true });
+  const claimed = async () => (await p.ok("GET", at)).claim, letter = async () => {
+    const { letter: l } = await p.ok("POST", `${at}/letters`, { agency: "Fairlane", signer: "Sam" }), file = (k: string) => p.get(`/api/letters/${l.id}/file?kind=${k}`), words = async (k: string) => (await pdfWords(new Uint8Array(await (await file(k)).arrayBuffer()))).flatMap((x) => x.words.map((w) => w.text)).join(" ");
+    return { letter: await words("letter"), schedule: await words("schedule"), sheet: await (await file("sheet")).text() };
+  };
+  expect(await claimed()).toMatchObject({ owed: 473_850, overdue: 473_850, most: 1_421_550 });
+  expect((await letter()).letter).toContain("up to $14,215.50 in place of the $4,738.50 that is still overdue");
+  await p.ok("POST", `${at}/payments`, { received_on: new Date().toISOString().slice(0, 10), amount: 150_000 });
+  expect(await claimed()).toMatchObject({ owed: 473_850, received: 150_000, left: 323_850, overdue: 323_850, most: 971_550, paidLate: 150_000 });
+  const part = await letter();
+  expect(part.letter).toContain("up to $9,715.50 in place of the $3,238.50 that is still overdue");
+  for (const t of Object.values(part)) expect(t).not.toMatch(/14,?215/);
+  expect(part.schedule).toMatch(/Left to pay \$3,238\.50/); expect(part.sheet).toMatch(/Left to pay,+3238\.5/);
+  await p.ok("POST", `${at}/payments`, { received_on: "2026-03-01", amount: 323_850 });
+  expect(await claimed()).toMatchObject({ left: 0, overdue: 0, most: 0 });
+}, 30_000);
+
 it("uses a state's law only when a person confirms that it fits", async () => {
   const { p, at } = await make();
   await p.ok("POST", `${at}/orders`, order("1"));
@@ -152,6 +172,6 @@ it("fills the sample with finished work in every part", async () => {
   const hartwell = await g.ok("GET", `/api/principals/${principals.find((x: any) => x.name.startsWith("Hartwell")).id}`), orrin = await g.ok("GET", `/api/principals/${principals.find((x: any) => x.name.startsWith("Orrin")).id}`), gauge = await g.ok("GET", `/api/principals/${principals.find((x: any) => x.name.startsWith("Lindqvist")).id}`);
   expect(new Set(hartwell.results.map((r: any) => r.state))).toEqual(new Set(["right", "short", "missing", "not-due", "waiting"]));
   expect(gauge.short).toBe(0);
-  expect(orrin.claim.owed).toBeGreaterThan(0); expect(orrin.claim.later).toBeGreaterThan(0); expect(orrin.claim.received).toBe(150_000); expect(orrin.claim.law).toBe("MD"); expect(orrin.claim.most).toBeGreaterThan(0);
+  expect(orrin.claim.owed).toBeGreaterThan(0); expect(orrin.claim.later).toBeGreaterThan(0); expect(orrin.claim.received).toBe(150_000); expect(orrin.claim.law).toBe("MD"); expect(orrin.claim.overdue).toBeGreaterThan(0); expect(orrin.claim.overdue).toBeLessThanOrEqual(orrin.claim.left); expect(orrin.claim.most).toBe(3 * orrin.claim.overdue);
   expect(orrin.claim.items.filter((i: any) => i.group === "out")).toHaveLength(1);
 });

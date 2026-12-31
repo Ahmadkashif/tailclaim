@@ -18,7 +18,7 @@ export default function Page() {
     <Q q="Returns"><p>Enter the return as a shipment with a minus amount. The commission is taken off.</p></Q>
     <h2>After a line ends</h2>
     <Q q="Why does an order wait for my decision?"><p>Because the agreement does not clearly cover it, or because a date or rate is missing. The reason is under each order. Your name and the day are kept with the decision.</p></Q>
-    <Q q="A payment came after the end"><p>If a statement came with it, add the statement. If not, record the payment on the claim. Don&apos;t do both, or it counts twice.</p></Q>
+    <Q q="A payment came after the end"><p>If a statement came with it, add the statement. If not, record the payment on the claim. Don&apos;t do both, or it counts twice.</p><p>A payment is not tied to an order. We set it first against what the state&apos;s law calls overdue, then against what has been due longest. The most the law may add is worked out only on what is still unpaid.</p></Q>
     <Q q="Can I change a letter?"><p>Until you enter the day you sent it. After that the words are kept as they were. You can always make a new one.</p></Q>
     <h2>Your team</h2>
     <Q q="Giving someone access"><p>Open Workspace and invite them by email. An owner manages people, the plan and deletion. A member can do the rest.</p></Q>

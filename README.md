@@ -37,7 +37,7 @@ For a real server, copy `.env.example` to `.env` and read the notes in it.
 3. You add each statement as a PDF, spreadsheet, scan or photo, and correct what was read.
 4. It shows what is short or missing, with the sum behind each amount and a message you can copy.
 5. When the line ends, it sorts every unpaid order: owed, not yet earned, left out, or for you to decide.
-6. It makes a letter and a schedule, marked as a draft for a lawyer, and counts payments as they come.
+6. It makes a letter and a schedule, marked as a draft for a lawyer, and counts payments as they come. What the state's law may add is worked out only on what is still unpaid.
 
 ## How well does it read statements?
 **All of this was measured on pages we made up. The person who wrote the pages also wrote the reader, so real statements will be harder.** No real statement has been tried yet.
