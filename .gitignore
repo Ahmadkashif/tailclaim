@@ -1,0 +1,16 @@
+/node_modules/
+/.next/
+/.next-e2e/
+/next-env.d.ts
+*.tsbuildinfo
+/data/
+/.e2e-data/
+/backups/
+/test-results/
+/playwright-report/
+.env
+.env.local
+/AGENTS.md
+/CLAUDE.md
+/docs/BRIEF.md
+/research/
