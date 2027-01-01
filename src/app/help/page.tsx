@@ -12,7 +12,8 @@ export default function Page() {
     <Q q="A line matches no order"><p>Most often the order is missing from your list, or its number is written another way. Correct either one and the match is tried again. If the line shows its sales, we still check the rate.</p></Q>
     <Q q="Can I try it without a statement?"><p>Yes. <a href="/sample-statement.pdf" download>Download our made-up statement</a> and add it. Its orders match nothing, so you can see what that looks like.</p></Q>
     <h2>Agreement and orders</h2>
-    <Q q="Two rates fit the same sale"><p>The one that names both customer and product wins, then the one for the customer, then the one for the product, then the one for everything.</p></Q>
+    <Q q="Two rates fit the same sale"><p>The one that names both customer and product wins, then the one for the customer, then the one for the product, then the one for everything. Among two that name the same, the one that began last wins.</p><p>Two rates that name the same can&apos;t begin on the same day. If yours do, we judge no sale under them until you change one.</p></Q>
+    <Q q="Two shipments of one order on the same day"><p>Nobody can tell which one the principal counted first. So we never ask for more than what is short whichever came first. If they come out right in one of the ways, or in total, we ask for nothing.</p></Q>
     <Q q="Tiers"><p>Each part of one order&apos;s sales is paid at the rate of its tier. If your tiers count sales over a whole year, TailClaim can&apos;t follow them yet.</p></Q>
     <Q q="Shared commission"><p>Set your part in the agreement. One order can have its own part, which goes first.</p></Q>
     <Q q="Returns"><p>Enter the return as a shipment with a minus amount. The commission is taken off.</p></Q>

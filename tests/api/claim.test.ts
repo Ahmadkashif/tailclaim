@@ -4,6 +4,10 @@ import sharp from "sharp";
 import { strToU8, zipSync } from "fflate";
 import { drawPages, readTable } from "@/engine/read/pages";
 import { dayOf, guess, pctOf, take } from "@/engine/read/table";
+import { askText } from "@/product/letters";
+import { book } from "@/product/records";
+import { db } from "@/server/db";
+import { scoped } from "@/server/scoped";
 import { today } from "@/server/zone";
 import { Browser, signUp, upload } from "./helpers";
 import { ending, order, principal, quote } from "./made";
@@ -156,6 +160,50 @@ it("uses a state's law only when a person confirms that it fits", async () => {
   expect((await p.ok("GET", at)).claim).toBeNull();
 });
 
+const stepped = { rates: [{ tiers: [{ upTo: 100_000, pct: 10 }, { upTo: null, pct: 5 }] }], split: 100, earned: "shipped", pays: { days: 30, from: "month-end" }, tail: { orders: "all" } };
+const both = (no: string) => order(no, { amount: 200_000, shipments: ["a", "b"].map((x) => ({ shipped_on: "2026-02-05", invoice: `${no}${x}`, amount: 100_000 })) });
+it("asks for no money on shipments of one day that are right in total", async () => {
+  const { p, id, at } = await make({ terms: stepped }), nos = Array.from({ length: 12 }, (_, i) => `R${i + 1}`);
+  for (const no of [...nos, "SHORT1"]) await p.ok("POST", `${at}/orders`, both(no));
+  // The principal counted the second invoice first. SHORT1 is $20 short whichever came first.
+  await statement(p, at, "2026-03-31", [...nos, "SHORT1"].flatMap((no) => [line(no, no === "SHORT1" ? 3000 : 5000, { invoice: `${no}a` }), line(no, 10_000, { invoice: `${no}b` })]));
+  const b = await p.ok("GET", at), ask = askText(book({ id: p.ws, data: scoped(p.ws) }, id), "Fairlane");
+  expect(b.short).toBe(2000); expect(b.results.filter((r: any) => r.order !== "SHORT1").every((r: any) => r.state === "right")).toBe(true);
+  expect(ask).toContain("One entry looks short, $20.00 in all"); expect(ask).toContain("Order SHORT1"); expect(ask).not.toMatch(/Order R\d/);
+  await p.ok("PUT", `${at}/end`, ending);
+  const { letter } = await p.ok("POST", `${at}/letters`, { agency: "Fairlane", signer: "Sam" }), { letter: l } = await p.ok("GET", `/api/letters/${letter.id}`);
+  expect(l.owed).toBe(2000); expect(l.body).toContain("$20.00"); expect(l.schedule.rows.map((r: any) => r.order)).toEqual(["SHORT1"]);
+});
+it("keeps shipments of one day and lines of one statement in the order they were added", async () => {
+  const { p, id, at } = await make({ terms: stepped });
+  for (let i = 0; i < 12; i++) await p.ok("POST", `${at}/orders`, both(`K${i}`));
+  const b = book({ id: p.ws, data: scoped(p.ws) }, id);
+  for (const o of b.orders) expect(b.checked.results.filter((r) => r.earning.orderId === o.id).map((r) => [r.earning.invoice, r.earning.commission])).toEqual([[`${o.no}a`, 10_000], [`${o.no}b`, 5000]]);
+  expect(b.orders.map((o) => o.no)).toEqual(Array.from({ length: 12 }, (_, i) => `K${11 - i}`));
+});
+it("keeps the words and sums of a letter that was sent, whatever the claim says later", async () => {
+  const { p, at } = await make({ terms: stepped });
+  await p.ok("POST", `${at}/orders`, both("1")); await p.ok("PUT", `${at}/end`, ending);
+  const { letter } = await p.ok("POST", `${at}/letters`, { agency: "Fairlane", signer: "Sam" }), url = `/api/letters/${letter.id}`;
+  await p.ok("PATCH", url, { sent_on: today({ id: p.ws }) });
+  const was = (await p.ok("GET", url)).letter; expect(was.owed).toBe(15_000);
+  await p.ok("PATCH", at, principal("Orrin Pump", { terms: { ...stepped, rates: [{ pct: 1 }] } }));
+  expect((await p.ok("GET", at)).claim.owed).toBe(2000);
+  const now = (await p.ok("GET", url)).letter; expect([now.body, now.schedule, now.owed]).toEqual([was.body, was.schedule, was.owed]);
+});
+it("refuses two rates that begin on the same day, and asks to settle those already saved", async () => {
+  const { p, id, at } = await make(), rates = [{ pct: 5 }, { customer: "Birch Supply", from: "2026-01-01", pct: 5 }, { customer: "birch supply", from: "2026-01-01", pct: 7 }], t = (r: object[]) => ({ ...stepped, rates: r });
+  const no = await p.call("PATCH", at, principal("Orrin Pump", { terms: t(rates) }));
+  expect(no.status).toBe(400); expect(JSON.stringify(await no.json())).toContain("Rate 2 (5%) and rate 3 (7%) are both for birch supply, and begin on the same day.");
+  expect(JSON.stringify(await (await p.call("PATCH", at, principal("Orrin Pump", { terms: t([{ pct: 5 }, { pct: 6 }]) }))).json())).toContain("Rate 1 (5%) and rate 2 (6%) are both for all customers and products, and neither has a first day.");
+  await p.ok("PATCH", at, principal("Orrin Pump", { terms: t([rates[1]!, { ...rates[2]!, from: "2026-02-01" }]) }));
+  db().prepare("update principal set terms = ? where id = ?").run(JSON.stringify(t(rates)), id);
+  await p.ok("POST", `${at}/orders`, order("1")); await statement(p, at, "2026-03-31", [line("1", 2500)]); await p.ok("PUT", `${at}/end`, ending);
+  const b = await p.ok("GET", at);
+  expect(b.short).toBe(0); expect(b.results[0]).toMatchObject({ state: "no-rate" }); expect(b.results[0].why[0]).toContain("5% and 7%"); expect(b.claim).toMatchObject({ owed: 0, left: 0 }); expect(b.claim.items[0]).toMatchObject({ group: "decide" });
+  expect((await p.call("PUT", `${at}/decisions`, { kind: "claim", key: b.results[0].id, choice: "in" })).status).toBe(400);
+  expect((await p.call("POST", `${at}/letters`, { agency: "Fairlane", signer: "Sam" })).status).toBe(409);
+});
 it("refuses terms that make no sense", async () => {
   const p = await signUp(), t = principal("x").terms, bad = async (terms: object) => (await p.post("/api/principals", { name: "x", terms: { ...t, ...terms } })).status;
   expect(await bad({ rates: [] })).toBe(400);
