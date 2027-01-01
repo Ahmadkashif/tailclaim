@@ -12,6 +12,7 @@ import type { Line, Order, Quote, Terms } from "../engine/types.ts";
 import { db } from "../server/db.ts";
 import { Oops } from "../server/errors.ts";
 import type { Scoped } from "../server/scoped.ts";
+import { today } from "../server/zone.ts";
 
 export type PrincipalRow = { id: string; name: string; address: string; contact: string; terms: string; words: string; agreement_date: string | null; ended_on: string | null; ended_by: "principal" | "agency" | null; notice_on: string | null; notice_end: string | null; handled_money: number; law_state: string | null; law_fits: number; law_by: string; created_at: string };
 export type OrderRow = { id: string; principal_id: string; no: string; customer: string; product: string; placed_on: string | null; amount: number; split: number | null; cancelled_on: string | null; quote_no: string | null; note: string };
@@ -25,7 +26,7 @@ export type LetterRow = { id: string; principal_id: string; dated: string; body:
 export type StoredPage = { width: number; height: number; file: string | null };
 export type StoredGrid = Grid & { head: number; sure: boolean; unsure: string[] };
 export type Words = Partial<Record<"rates" | "split" | "earned" | "pays" | "tail" | "quotes", string>>;
-type W = { data: Scoped };
+type W = { id: string; data: Scoped };
 const ALL = 1_000_000;
 
 export const Day = z.string().refine(isDay, "Give a full date");
@@ -160,11 +161,10 @@ export function checkStatement(ws: W, id: string, given: z.infer<typeof CheckSha
 }
 
 function grouped<T>(all: T[], by: (x: T) => string) { const out = new Map<string, T[]>(); for (const x of all) { const k = by(x), have = out.get(k); if (have) have.push(x); else out.set(k, [x]); } return out; }
-export const today = () => new Date().toISOString().slice(0, 10);
 export type Fact = ReturnType<typeof book>;
 
 /** Everything about one principal, worked out again from the records each time. No sum is stored. */
-export function book(ws: W, principalId: string, on = today()) {
+export function book(ws: W, principalId: string, on = today(ws)) {
   const p = principal(ws, principalId), terms = termsOf(p), where = { principal_id: principalId };
   const shipments = grouped(db().prepare("select s.* from shipment s join sales_order o on o.id = s.order_id where s.workspace_id = o.workspace_id and o.principal_id = ? order by s.shipped_on, s.id").all(principalId) as ShipmentRow[], (s) => s.order_id);
   const rows = orderRows(ws, principalId);

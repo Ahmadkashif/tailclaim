@@ -4,6 +4,7 @@ import sharp from "sharp";
 import { strToU8, zipSync } from "fflate";
 import { drawPages, readTable } from "@/engine/read/pages";
 import { dayOf, guess, pctOf, take } from "@/engine/read/table";
+import { today } from "@/server/zone";
 import { Browser, signUp, upload } from "./helpers";
 import { ending, order, principal, quote } from "./made";
 import { layouts, pdf, rng, truth } from "../made/statements";
@@ -115,7 +116,7 @@ it("makes a letter and a schedule that agree to the cent, marked as a draft", as
   expect(await (await p.get(`/api/letters/${letter.id}/file?kind=sheet`)).text()).toMatch(/Left to pay,+61\.73/);
   const change = (body: object) => p.call("PATCH", `/api/letters/${letter.id}`, body);
   expect((await change({ body: "Please pay what you owe us, whatever that comes to, very soon." })).status).toBe(400);
-  const day = new Date().toISOString().slice(0, 10);
+  const day = today({ id: p.ws });
   expect((await change({ answered_on: day })).status).toBe(400);
   expect((await change({ sent_on: day })).status).toBe(200);
   expect((await change({ body: `Another text that names $61.73 as the sum we ask for.` })).status).toBe(409);
@@ -132,7 +133,7 @@ it("works out the law's most on what is still unpaid, on the claim and in the le
   };
   expect(await claimed()).toMatchObject({ owed: 473_850, overdue: 473_850, most: 1_421_550 });
   expect((await letter()).letter).toContain("up to $14,215.50 in place of the $4,738.50 that is still overdue");
-  await p.ok("POST", `${at}/payments`, { received_on: new Date().toISOString().slice(0, 10), amount: 150_000 });
+  await p.ok("POST", `${at}/payments`, { received_on: today({ id: p.ws }), amount: 150_000 });
   expect(await claimed()).toMatchObject({ owed: 473_850, received: 150_000, left: 323_850, overdue: 323_850, most: 971_550, paidLate: 150_000 });
   const part = await letter();
   expect(part.letter).toContain("up to $9,715.50 in place of the $3,238.50 that is still overdue");

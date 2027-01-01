@@ -7,6 +7,8 @@ import { env } from "@/server/env";
 import { pageWorkspace } from "@/server/page";
 import { standing, usage } from "@/server/plans";
 import { workspacesOf } from "@/server/workspace";
+import { dayOf } from "@/server/zone";
+import { Zone } from "./zone";
 
 export const metadata: Metadata = { title: "Workspace" };
 
@@ -21,12 +23,13 @@ export default async function Page() {
   const waiting = db().prepare("select id, email, role from invitation where organizationId = ? and status = 'pending' and expiresAt > ? order by createdAt").all(ws.id, new Date().toISOString()) as Invitation[];
   const s = standing(ws.id);
   const others = workspacesOf(ws.userId).filter((w) => w.id !== ws.id);
-  if (ws.sample) return <><h1>Workspace</h1><div className="split even"><section className="sheet" aria-labelledby="rec"><h2 id="rec">Your records</h2><p>Every change is written down, with who made it.</p><p><Link className="button quiet" href="/app/history">See the history of changes</Link></p></section><section className="sheet" aria-labelledby="own"><h2 id="own">Use your own principals</h2><p>With an account you can invite people, download everything, and choose a plan after the free trial.</p><p><Link className="button" href="/sign-up">Create an account</Link></p></section></div></>;
+  if (ws.sample) return <><h1>Workspace</h1><div className="split even"><section className="sheet" aria-labelledby="rec"><h2 id="rec">Your records</h2><p>Every change is written down, with who made it.</p><p><Link className="button quiet" href="/app/history">See the history of changes</Link></p></section><section className="sheet" aria-labelledby="own"><h2 id="own">Use your own principals</h2><p>With an account you can invite people, download everything, and choose a plan after the free trial.</p><p><Link className="button" href="/sign-up">Create an account</Link></p></section></div><Zone ws={ws} /></>;
   return (
     <>
       <h1>Workspace</h1>
       {owner && <RenameForm id={ws.id} name={ws.name} />}
       {others.length > 0 && <section className="sheet" aria-labelledby="sw"><h2 id="sw">Your other workspaces</h2><ul>{others.map((w) => <li key={w.id}>{w.name} <Do path="/api/auth/organization/set-active" body={{ organizationId: w.id }} then="/app">Open</Do></li>)}</ul></section>}
+      <Zone ws={ws} />
 
       <section className="sheet" aria-labelledby="people">
         <h2 id="people">People</h2>
@@ -47,7 +50,7 @@ export default async function Page() {
 
       <section className="sheet" aria-labelledby="plan">
         <h2 id="plan">Plan</h2>
-        <p>{s.plan.name}{s.state === "trial" && s.billing && ` until ${s.trialEndsAt.slice(0, 10)}`}{s.state === "ended" && ", ended"}</p>
+        <p>{s.plan.name}{s.state === "trial" && s.billing && ` until ${dayOf(ws, s.trialEndsAt)}`}{s.state === "ended" && ", ended"}</p>
         <ul>{usage(ws.id).map((u) => <li key={u.name}>{WORDS[u.name] ?? u.name}: {Math.ceil(u.used)} of {u.max}</li>)}</ul>
         {!s.billing && <p>Payments are not switched on yet. The free trial goes on until they are.</p>}
         {owner && s.billing && (s.state === "paid"
