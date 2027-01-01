@@ -1,6 +1,7 @@
 import { commission, type Earning, plain, rateFor } from "./commission.ts";
 import { dollars } from "./money.ts";
-import type { Line, Terms } from "./types.ts";
+import { counted, sameDays, together, ways } from "./same-day.ts";
+import type { Line, Rate, Terms } from "./types.ts";
 
 export type Result = {
   earning: Earning; lines: Line[]; paid: number; short: number;
@@ -13,13 +14,14 @@ export type Checked = { results: Result[]; loose: Loose[]; short: number; over: 
 const number = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^([a-z]*)0+(?=\w)/, "$1");
 const same = (a: string, b: string) => !!a && !!b && number(a) === number(b);
 
-/** The statement's lines beside what the agreement says. `through` is the last day the statements cover. */
-export function check(earned: Earning[], lines: Line[], through: string): Checked {
+type Match = { taken: Map<string, Line[]>; loose: Loose[]; left: Line[] };
+/** Which line pays for what. Earnings and lines that fit equally well are taken in the order given. */
+function match(earned: Earning[], lines: Line[]): Match {
   const taken = new Map<string, Line[]>(earned.map((e) => [e.id, []])), loose: Loose[] = [];
   const real = earned.filter((e) => e.earned || e.shipped), left: Line[] = [];
   const room = (e: Earning) => taken.get(e.id)!.length === 0;
   const give = (e: Earning, l: Line) => taken.get(e.id)!.push(l);
-  const sameSales = (e: Earning, l: Line) => l.sales !== null && l.sales === e.sales, sign = (e: Earning, l: Line) => Math.sign(e.sales) === Math.sign(l.commission || l.sales || 1);
+  const sign = (e: Earning, l: Line) => Math.sign(e.sales) === Math.sign(l.commission || l.sales || 1);
   // The surest matches go first, each over all lines, so a weak match can't take a line's true place.
   const ways: ((e: Earning, l: Line) => boolean)[] = [
     (e, l) => same(e.invoice, l.invoice) && sameSales(e, l),
@@ -27,7 +29,7 @@ export function check(earned: Earning[], lines: Line[], through: string): Checke
     (e, l) => !l.invoice && same(e.orderNo, l.order) && sameSales(e, l),
     (e, l) => (!l.invoice || !e.invoice) && same(e.orderNo, l.order) && sign(e, l),
   ];
-  let todo = [...lines].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+  let todo = lines;
   for (const way of ways) {
     const next: Line[] = [];
     for (const l of todo) { const e = real.find((x) => room(x) && way(x, l)); if (e) give(e, l); else next.push(l); }
@@ -41,19 +43,63 @@ export function check(earned: Earning[], lines: Line[], through: string): Checke
     else if (e) give(e, l);
     else left.push(l);
   }
-  for (const l of left) {
-    const near = real.filter((e) => room(e) && plain(e.customer) === plain(l.customer) && (sameSales(e, l) || e.commission === l.commission)).map((e) => e.id);
+  return { taken, loose, left };
+}
+const sameSales = (e: Earning, l: Line) => l.sales !== null && l.sales === e.sales;
+const payable = (e: Earning, through: string) => !!e.earned && (e.due ?? e.earned) <= through;
+
+function judge(e: Earning, ls: Line[], through: string): Result {
+  const paid = ls.reduce((n, l) => n + l.commission, 0), short = e.commission - paid;
+  if (!e.rate) return { earning: e, lines: ls, paid, short: 0, state: "no-rate", why: [e.clash.length ? `The agreement has ${e.clash.length === 2 ? "two" : e.clash.length} rates for this sale that begin on the same day: ${e.clash.map(rateWords).join(" and ")}. Settle which one counts first.` : "The agreement has no rate for this customer, product and date."] };
+  if (ls.length) return { earning: e, lines: ls, paid, short, state: short === 0 ? "right" : short > 0 ? "short" : "over", why: short === 0 ? [] : reasons(e, ls, paid) };
+  if (!e.earned) return { earning: e, lines: ls, paid, short: 0, state: "waiting", why: [e.shipped ? "Shipped, but we don't have the day the customer paid." : "Not shipped yet."] };
+  const late = payable(e, through);
+  return { earning: e, lines: ls, paid, short: late ? short : 0, state: late ? "missing" : "not-due", why: [late ? "It is on no statement up to this one." : `Payment is due on ${e.due ?? "a day the agreement does not name"}.`] };
+}
+
+/** The statement's lines beside what the agreement says. `through` is the last day the statements cover. Lines of one day stay in the order given. */
+export function check(earned: Earning[], lines: Line[], through: string): Checked {
+  const todo = [...lines].sort((a, b) => a.date.localeCompare(b.date)), place = new Map(todo.map((l, i) => [l, i])), all = match(earned, todo);
+  const results = new Map(earned.map((e) => [e.id, judge(e, all.taken.get(e.id)!, through)])), orders = new Map<string, Earning[]>();
+  for (const e of earned) { const have = orders.get(e.orderId); if (have) have.push(e); else orders.set(e.orderId, [e]); }
+  for (const es of orders.values()) if (es[0]!.rate) sameDays(es).reduce((now, day) => settle(now, day.map((e) => e.id)), es);
+
+  /** Takes the way of counting one day's shipments that leaves the least to ask for. Nothing changes when every way comes to the same. */
+  function settle(es: Earning[], ids: string[]): Earning[] {
+    const on = new Set(ids), own = new Set(es.map((e) => e.id));
+    if (ids.every((id) => results.get(id)!.state === "right")) return es;
+    const near = (l: Line) => es.some((e) => same(e.orderNo, l.order)), here = (x: Loose) => own.has(x.near[0]!);
+    const mine = [...es.flatMap((e) => all.taken.get(e.id)!), ...all.loose.filter(here).map((x) => x.line), ...all.left.filter(near)].sort((a, b) => place.get(a)! - place.get(b)!);
+    let best: { at: number[]; es: Earning[]; m: Match; rs: Result[] } | null = null, first = "", differs = false;
+    for (const way of ways(es.filter((e) => on.has(e.id)), (e) => payable(e, through))) {
+      const now = counted(es, way), m = match(now, mine), rs = now.map((e) => judge(e, m.taken.get(e.id)!, through)), day = rs.filter((r) => on.has(r.earning.id));
+      const sums = JSON.stringify(ids.map((id) => { const r = day.find((x) => x.earning.id === id)!; return [r.earning.commission, r.paid]; }));
+      first ||= sums; differs ||= sums !== first;
+      const moved = together(day), sum = (s: 1 | -1) => day.reduce((n, r) => n + Math.max(0, r.state === "no-rate" ? 0 : s * r.short), 0), at = [sum(1), sum(-1), m.loose.length + m.left.length, moved];
+      const i = best ? at.findIndex((n, k) => n !== best!.at[k]) : 0;
+      if (i >= 0 && (!best || at[i]! < best.at[i]!)) best = { at, es: now, m, rs };
+      if (differs && best!.at.every((n) => n === 0)) break;
+    }
+    if (!differs || !best) return es;
+    const fine = best.at[0] === 0 && best.at[1] === 0;
+    for (const r of best.rs) {
+      all.taken.set(r.earning.id, r.lines);
+      if (!on.has(r.earning.id)) { if (results.get(r.earning.id)!.lines.some((l, i) => l !== r.lines[i]) || results.get(r.earning.id)!.lines.length !== r.lines.length) results.set(r.earning.id, r); continue; }
+      const open = r.state === "short" || r.state === "missing";
+      if (open || r.state === "right") r.why = [...r.why, `Other parts of this order shipped on the same day, and nobody can tell which was counted first.${open ? " This is what is short whichever came first." : fine ? " Together they come out right." : ""}`];
+      results.set(r.earning.id, r);
+    }
+    all.loose = [...all.loose.filter((x) => !here(x)), ...best.m.loose]; all.left = [...all.left.filter((l) => !near(l)), ...best.m.left];
+    return best.es;
+  }
+
+  const order = (a: Line, b: Line) => place.get(a)! - place.get(b)!, done = earned.map((e) => results.get(e.id)!), real = done.map((r) => r.earning).filter((e) => e.earned || e.shipped);
+  const loose = all.loose.sort((a, b) => order(a.line, b.line));
+  for (const l of all.left.sort(order)) {
+    const near = real.filter((e) => !results.get(e.id)!.lines.length && plain(e.customer) === plain(l.customer) && (sameSales(e, l) || e.commission === l.commission)).map((e) => e.id);
     loose.push({ line: l, why: l.commission < 0 ? "taken back" : "no order", near });
   }
-  const results = earned.map((e): Result => {
-    const ls = taken.get(e.id)!, paid = ls.reduce((n, l) => n + l.commission, 0), short = e.commission - paid;
-    if (!e.rate) return { earning: e, lines: ls, paid, short: 0, state: "no-rate", why: ["The agreement has no rate for this customer, product and date."] };
-    if (ls.length) return { earning: e, lines: ls, paid, short, state: short === 0 ? "right" : short > 0 ? "short" : "over", why: short === 0 ? [] : reasons(e, ls, paid) };
-    if (!e.earned) return { earning: e, lines: ls, paid, short: 0, state: "waiting", why: [e.shipped ? "Shipped, but we don't have the day the customer paid." : "Not shipped yet."] };
-    const late = e.due ? e.due <= through : e.earned <= through;
-    return { earning: e, lines: ls, paid, short: late ? short : 0, state: late ? "missing" : "not-due", why: [late ? "It is on no statement up to this one." : `Payment is due on ${e.due ?? "a day the agreement does not name"}.`] };
-  });
-  return { results, loose, short: sum(results.filter((r) => r.state === "short" || r.state === "missing")), over: -sum(results.filter((r) => r.state === "over")) };
+  return { results: done, loose, short: sum(done.filter((r) => r.state === "short" || r.state === "missing")), over: 0 - sum(done.filter((r) => r.state === "over")) };
 }
 const sum = (rs: Result[]) => rs.reduce((n, r) => n + r.short, 0);
 
@@ -71,6 +117,8 @@ function reasons(e: Earning, ls: Line[], paid: number): string[] {
   }
   return out.length ? out : ["The amounts differ, and the statement does not show why."];
 }
+/** A rate in a few words: 5%, or its steps. */
+export const rateWords = (r: Rate) => (r.tiers?.length ? r.tiers.map((t) => `${trim(t.pct)}%${t.upTo === null ? " above" : ` to ${dollars(t.upTo)}`}`).join(", ") : `${Math.round((r.pct ?? 0) * 10_000) / 10_000}%`);
 const trim = (n: number) => String(Math.round(n * 100) / 100);
 
 /** A line with no order on file can still be checked against the rate: its own sales times the agreement's percent. */

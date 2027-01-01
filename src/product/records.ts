@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { alone, check } from "../engine/check.ts";
+import { alone, check, rateWords } from "../engine/check.ts";
 import { claim, type Choices } from "../engine/claim.ts";
-import { earnings } from "../engine/commission.ts";
+import { earnings, plain } from "../engine/commission.ts";
 import { daysBetween, isDay } from "../engine/dates.ts";
 import { laws } from "../engine/law.ts";
 import { cents } from "../engine/money.ts";
@@ -48,7 +48,15 @@ const RateShape = z.object({
   });
 });
 export const TermsShape = z.object({
-  rates: z.array(RateShape).min(1, "Add at least one rate").max(300),
+  rates: z.array(RateShape).min(1, "Add at least one rate").max(300).superRefine((rates, x) => {
+    const seen = new Map<string, number>();
+    rates.forEach((r, i) => {
+      const key = JSON.stringify([plain(r.customer ?? ""), plain(r.product ?? ""), r.from ?? ""]), first = seen.get(key);
+      if (first === undefined) return void seen.set(key, i);
+      const who = r.customer || r.product ? [r.customer, r.product].filter(Boolean).join(" and ") : "all customers and products";
+      x.addIssue({ code: "custom", message: `Rate ${first + 1} (${rateWords(rates[first]!)}) and rate ${i + 1} (${rateWords(r)}) are both for ${who}, and ${r.from ? "begin on the same day" : "neither has a first day"}. Keep one, or give one of them another first day` });
+    });
+  }),
   split: Pct,
   earned: z.enum(["booked", "shipped", "paid"]),
   pays: z.object({ days: z.number().int().min(0).max(365), from: z.enum(["day", "month-end"]) }).nullable(),
@@ -147,7 +155,7 @@ export function importQuotes(ws: W, principalId: string, rows: Cells[]): ImportR
   return out;
 }
 
-export const orderRows = ({ data }: W, principalId: string) => data.list<OrderRow>("sales_order", { where: { principal_id: principalId }, order: "placed_on", desc: true, limit: ALL });
+export const orderRows = ({ data }: W, principalId: string) => data.list<OrderRow>("sales_order", { where: { principal_id: principalId }, order: "placed_on", desc: true, added: true, limit: ALL });
 export const statementLines = ({ data }: W, id: string) => data.list<LineRow>("statement_line", { where: { statement_id: id }, order: "position", limit: ALL });
 export const columnsOf = (s: StatementRow) => JSON.parse(s.columns) as Columns;
 
@@ -171,13 +179,13 @@ export type Fact = ReturnType<typeof book>;
 /** Everything about one principal, worked out again from the records each time. No sum is stored. */
 export function book(ws: W, principalId: string, on = today(ws)) {
   const p = principal(ws, principalId), terms = termsOf(p), where = { principal_id: principalId };
-  const shipments = grouped(db().prepare("select s.* from shipment s join sales_order o on o.id = s.order_id where s.workspace_id = o.workspace_id and o.principal_id = ? order by s.shipped_on, s.id").all(principalId) as ShipmentRow[], (s) => s.order_id);
+  const shipments = grouped(db().prepare("select s.* from shipment s join sales_order o on o.id = s.order_id where s.workspace_id = o.workspace_id and o.principal_id = ? order by s.shipped_on, s.rowid").all(principalId) as ShipmentRow[], (s) => s.order_id);
   const rows = orderRows(ws, principalId);
   const orders: Order[] = rows.map((o) => ({ id: o.id, no: o.no, customer: o.customer, product: o.product, placed: o.placed_on, amount: o.amount, split: o.split, cancelled: o.cancelled_on, quote: o.quote_no, shipments: (shipments.get(o.id) ?? []).map((s) => ({ id: s.id, date: s.shipped_on, invoice: s.invoice, amount: s.amount, paidOn: s.paid_on })) }));
   const quotes: Quote[] = ws.data.list<QuoteRow>("quote", { where, order: "quoted_on", desc: true, limit: ALL }).map((q) => ({ id: q.id, no: q.no, customer: q.customer, product: q.product, date: q.quoted_on, amount: q.amount }));
-  const statements = ws.data.list<StatementRow>("statement", { where, order: "through", desc: true, limit: ALL }), done = statements.filter((s) => s.state === "checked"), through = done[0]?.through ?? "";
+  const statements = ws.data.list<StatementRow>("statement", { where, order: "through", desc: true, added: true, limit: ALL }), done = statements.filter((s) => s.state === "checked"), through = done[0]?.through ?? "";
   const at = new Map(done.map((s) => [s.id, s]));
-  const lines: Line[] = (db().prepare("select l.* from statement_line l join statement s on s.id = l.statement_id where s.principal_id = ? and s.state = 'checked' order by s.through, l.position").all(principalId) as LineRow[])
+  const lines: Line[] = (db().prepare("select l.* from statement_line l join statement s on s.id = l.statement_id where s.principal_id = ? and s.state = 'checked' order by s.through, s.rowid, l.position").all(principalId) as LineRow[])
     .map((l) => ({ id: l.id, date: l.invoice_date ?? at.get(l.statement_id)!.through!, order: l.order_no, invoice: l.invoice, customer: l.customer, sales: l.sales, pct: l.pct, commission: l.commission }));
   const from = new Map((db().prepare("select l.id, l.statement_id from statement_line l join statement s on s.id = l.statement_id where s.principal_id = ?").all(principalId) as { id: string; statement_id: string }[]).map((l) => [l.id, l.statement_id]));
   const checked = check(orders.flatMap((o) => earnings(terms, o)), lines, through);
@@ -200,7 +208,7 @@ export function decide(ws: W, principalId: string, d: z.infer<typeof DecideShape
   const old = b.decisions.find((x) => x.kind === d.kind && x.key === d.key);
   const was = old && { choice: old.choice, note: old.note, by: old.by_name, at: old.updated_at };
   if (d.choice === null) { if (old) ws.data.remove("decision", old.id); return { ...r, was }; }
-  if (d.kind === "claim" && d.choice === "in" && !r.earning.rate) throw new Oops(400, "The agreement has no rate for this sale. Add the rate first, then it can be counted.");
+  if (d.kind === "claim" && d.choice === "in" && !r.earning.rate) throw new Oops(400, r.earning.clash.length ? "The agreement has more than one rate for this sale. Settle which one counts first, then it can be counted." : "The agreement has no rate for this sale. Add the rate first, then it can be counted.");
   const row = { choice: d.choice, note: d.note, by_name: by };
   if (old) ws.data.update("decision", old.id, row); else ws.data.insert("decision", { id: randomUUID(), principal_id: principalId, kind: d.kind, key: d.key, ...row });
   return { ...r, was };

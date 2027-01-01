@@ -33,7 +33,7 @@ export function claim(x: { terms: Terms; orders: Order[]; quotes: Quote[]; resul
 
   function place(r: Result, o: Order): [Group, string] {
     const e = r.earning, ready: Group = e.earned ? "owed" : "later";
-    if (!e.rate) return ["decide", "The agreement has no rate for this sale. Add one, or leave the order out."];
+    if (!e.rate) return ["decide", e.clash.length ? `${r.why.join(" ")} Or leave the order out.` : "The agreement has no rate for this sale. Add one, or leave the order out."];
     if (e.commission < 0 || e.commission < r.paid) return ["decide", e.sales < 0 ? "A return that no statement has taken off yet. An honest claim takes it off." : "The statements paid more than the agreement gives. The principal may ask for it back."];
     if (!e.placed) return ["decide", "We don't have the day this order was placed. Add it to the order."];
     if (e.placed > end) {

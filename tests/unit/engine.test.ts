@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { check } from "../../src/engine/check.ts";
+import { alone, check } from "../../src/engine/check.ts";
 import { claim } from "../../src/engine/claim.ts";
 import { commission, earnings, rateFor } from "../../src/engine/commission.ts";
 import { addDays, addWorkingDays, daysWithoutSundays, isHoliday, monthEnd } from "../../src/engine/dates.ts";
@@ -66,6 +66,65 @@ describe("checking a statement", () => {
     const c = check(earnings(terms(), o), [line({ id: "x", invoice: "18", sales: 600_000, commission: 30_000 }), line({ id: "y", invoice: "INV 17", sales: 400_000, commission: 20_000 }), line({ id: "z", invoice: "17", sales: 400_000, commission: 20_000 })], "2026-10-31");
     expect(c.results.map((r) => r.state)).toEqual(["right", "right"]);
   });
+});
+
+describe("shipments of one order on one day", () => {
+  const steps: Terms["rates"] = [{ tiers: [{ upTo: 1_000_000, pct: 10 }, { upTo: null, pct: 5 }] }], d = "2026-09-10";
+  const go = (t: Terms, ships: Order["shipments"], ls: Partial<Line>[], through = "2026-10-31") => check(earnings(t, order({ amount: ships.reduce((n, s) => n + s.amount, 0), shipments: ships })), ls.map((l, i) => line({ id: `l${9 - i}`, sales: null, ...l })), through);
+  const tell = (c: ReturnType<typeof check>) => c.results.map((r) => [r.earning.invoice, r.state, r.short]), pair = [ship("a", d, 1_000_000), ship("b", d, 1_000_000)];
+  it("are right when the principal filled the steps in the other order", () => {
+    for (const paid of [[100_000, 50_000], [50_000, 100_000]]) for (const ships of [pair, pair.toReversed()]) {
+      const c = go(terms({ rates: steps }), ships, [{ invoice: "INV-a", commission: paid[0] }, { invoice: "INV-b", commission: paid[1] }]);
+      expect([c.short, c.over, ...c.results.map((r) => r.state)]).toEqual([0, 0, "right", "right"]);
+    }
+  });
+  it("are right when lines without an invoice come in another order", () => {
+    const ships = [ship("b", d, 400_000), ship("a", d, 800_000)];
+    for (const paid of [[20_000, 40_000], [40_000, 20_000]]) { const c = go(terms(), ships, paid.map((commission) => ({ invoice: "", commission }))); expect([c.short, c.over, ...c.results.map((r) => r.state)]).toEqual([0, 0, "right", "right"]); }
+  });
+  it("are right when one line pays for them all", () => { const c = go(terms({ rates: steps }), pair, [{ invoice: "", commission: 150_000 }]); expect([c.short, c.over]).toEqual([0, 0]); expect(c.results.every((r) => r.state === "right")).toBe(true); });
+  it("ask only for what is short whichever came first, and say so", () => {
+    const c = go(terms({ rates: steps }), pair, [{ invoice: "INV-a", commission: 50_000 }, { invoice: "INV-b", commission: 70_000 }]);
+    expect([c.short, c.over]).toEqual([30_000, 0]); expect(c.results.find((r) => r.short)!.why.at(-1)).toContain("short whichever came first");
+    expect(go(terms({ rates: steps }), pair, []).short).toBe(150_000);
+  });
+  it("stay apart when their sums do not hang on the order", () => { expect(tell(go(terms(), pair, [{ invoice: "INV-a", commission: 40_000 }, { invoice: "INV-b", commission: 60_000 }]))).toEqual([["INV-a", "short", 10_000], ["INV-b", "over", -10_000]]); });
+  it("stay apart when they left on different days", () => { expect(tell(go(terms({ rates: steps }), [pair[0]!, { ...pair[1]!, date: "2026-09-11" }], [{ invoice: "INV-a", commission: 50_000 }, { invoice: "INV-b", commission: 100_000 }]))).toEqual([["INV-a", "short", 50_000], ["INV-b", "over", -50_000]]); });
+  it("do not ask for a later part before the customer has paid for it", () => {
+    const t = terms({ rates: steps, earned: "paid" }), ships = [ship("a", d, 1_000_000, "A", "2026-09-20"), ship("b", d, 1_000_000, "B")];
+    expect(go(t, ships, [{ invoice: "A", commission: 50_000 }]).results.map((r) => [r.state, r.earning.commission])).toEqual([["right", 50_000], ["waiting", 100_000]]);
+    expect(go(t, ships, []).short).toBe(50_000);
+  });
+  it("are exact with many on one day, and with several such days", () => {
+    const ships = [d, "2026-09-12"].flatMap((day, k) => Array.from({ length: 30 }, (_, i) => ship(`${k}-${i}`, day, 50_000 + i * 1000)));
+    const e = earnings(terms({ rates: steps }), order({ amount: 1, shipments: [...ships.slice(0, 30).reverse(), ...ships.slice(30).reverse()] }));
+    const ls = e.map((x) => ({ invoice: x.invoice, commission: x.commission }));
+    expect([go(terms({ rates: steps }), ships, ls)].map((c) => [c.short, c.over])).toEqual([[0, 0]]);
+    ls[3]!.commission -= 700; expect(go(terms({ rates: steps }), ships, ls).short).toBe(700);
+  });
+  it("never ask for more than any way of counting gives", () => {
+    let seed = 7; const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const mix = <T,>(a: T[]): T[][] => (a.length < 2 ? [a] : a.flatMap((x, i) => mix(a.toSpliced(i, 1)).map((r) => [x, ...r])));
+    for (let k = 0; k < 300; k++) {
+      const t = terms({ rates: steps, earned: k % 2 ? "paid" : "shipped" }), ships = Array.from({ length: 2 + rnd(3) }, (_, i) => ship(String(i), d, (1 + rnd(12)) * 100_000, `I${i}`, rnd(3) ? "2026-09-15" : null)), put = (s: Order["shipments"]) => order({ amount: 1, shipments: s });
+      const paid = earnings(t, put(mix(ships)[rnd(mix(ships).length)]!)).filter((e) => e.earned && rnd(4)).map((e) => line({ id: `p${e.id}`, invoice: e.invoice, sales: null, commission: e.commission - (rnd(3) ? 0 : 1000) }));
+      // Worked out on its own: for each way, what the parts to be paid by now come to, less what was paid on them.
+      const least = Math.min(...mix(ships).map((w) => { const due = earnings(t, put(w)).filter((e) => e.earned && e.shipped); return Math.max(0, due.reduce((n, e) => n + e.commission, 0) - paid.reduce((n, l) => n + l.commission, 0)); }));
+      expect(check(earnings(t, put(ships)), paid, "2026-12-31").short).toBe(least);
+    }
+  });
+});
+
+describe("two rates that begin on the same day", () => {
+  const two = [{ pct: 5 }, { customer: "Acme", from: "2026-01-01", pct: 5 }, { customer: "acme.", from: "2026-01-01", pct: 7 }];
+  it("are not judged until a person settles them, in either order", () => {
+    for (const rates of [two, two.toReversed()]) {
+      const t = terms({ rates }), c = check(earnings(t, order({ shipments: [ship("a", "2026-09-10", 1_000_000)] })), [line({ commission: 50_000 })], "2026-10-31");
+      expect(c.results[0]).toMatchObject({ state: "no-rate", short: 0 }); expect(c.results[0]!.why[0]).toMatch(/two rates .* same day: [57]% and [57]%\. Settle/);
+      expect(alone(t, line({ order: "X" }))).toBeNull();
+    }
+  });
+  it("do no harm when they say the same, or one names more", () => { expect(rateFor(terms({ rates: [{ pct: 5 }, { pct: 5 }] }), "Acme", "", "2026-09-01")?.pct).toBe(5); expect(rateFor(terms({ rates: [{ pct: 5 }, { customer: "Acme", pct: 7 }] }), "Acme", "", "2026-09-01")?.pct).toBe(7); });
 });
 
 const base: Ending = { end: "2026-10-02", by: "principal", noticeDays: 30, handledMoney: false };

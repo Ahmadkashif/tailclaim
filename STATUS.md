@@ -24,8 +24,8 @@ The folder was copied without build output, installed from the lock file and run
 |---|---|
 | Dependency audit | 0 known problems |
 | Types | no errors |
-| Unit and API tests | 138 of 138 pass on 2027-01-01 |
-| Browser tests, laptop and phone at 360 px, with accessibility checks | 18 of 18 pass |
+| Unit and API tests | 153 of 153 pass on 2027-01-01 |
+| Browser tests, laptop and phone at 360 px, with accessibility checks | 20 of 20 pass on 2027-01-01 |
 | Lighthouse, home, phone and laptop | 100 performance, accessibility, best practices and search |
 | Lighthouse, pricing, method and state laws | 96 to 100 performance, 100 for the rest. Pricing on a phone scored 89 once on a busy machine, then 99, 96 and 100 |
 | Home page size | 239 KB before pictures, 40 KB of pictures |
@@ -38,6 +38,7 @@ The folder was copied without build output, installed from the lock file and run
 - Five states only. The official sites of New York, California, North Carolina and New Hampshire refused our automated visits. Thirteen more, such as Illinois and Texas, did not answer. For those the claim rests on the agreement alone and says so.
 - **No lawyer has read** the state summaries, the letter or the schedule.
 - Rate steps go by the size of one order, not by sales over a year.
+- Several shipments of one order on one day: up to five are tried in every order. With more, four orders are tried: as added, the other way round, and the payable ones first or last. That is still exact when all of them are payable, or when the steps only rise or only fall. Otherwise the sum asked for may not be the lowest one possible.
 - A payment is not tied to an order. It goes first against what the law calls overdue, then against what has been due longest. The claim says so.
 - Four of the five laws do not say whether commission paid late still counts towards the penalty. The app shows the lower figure, on what is still unpaid, and says to ask a lawyer. Minnesota's law counts only what is still unpaid.
 - One page is read at a time on a server. A photo takes about 10 seconds.
@@ -55,8 +56,14 @@ The folder was copied without build output, installed from the lock file and run
 ## Fixed after the first release, 2026-12-31
 The most a law may add was worked out on the full commission, even after a payment had come in. In the sample it said up to $14,215.50 when $3,238.50 was left. It now says up to $9,715.50. The letter had the same fault. A letter saved before this fix keeps its old words: make it again. The sample letter also counted an order as overdue before its day, and no longer does.
 
+## Fixed on 2027-01-01
+- Shipments of one order on the same day were counted in a random order. With rate steps, or lines without an invoice, a right order could show as short and get into the message to the principal. They now count in the order they were added. If another order makes them right, or they are right in total, nothing is asked for. Otherwise only what is short whichever came first is asked for.
+- Lines of a statement with the same date were matched in a random order. They now go by their place on the statement.
+- Two rates for the same customer and product could begin on the same day, and the first in the list won. Saving that is now refused. Where it was saved before, the sale is not judged or claimed until a person settles it.
+- A letter keeps its words, its schedule and its sum as they were made (`tests/api/claim.test.ts`, "keeps the words and sums of a letter that was sent"). Only the claim beside it is worked out again.
+
 ## Changed in the shared parts
-The isolation test makes a principal where it made a note. The Docker file also copies `.npmrc` and switches off usage data from the reading library, and it checks that the picture library arrived. Nothing in `src/server` was changed.
+The isolation test makes a principal where it made a note. The Docker file also copies `.npmrc` and switches off usage data from the reading library, and it checks that the picture library arrived. In `src/server/scoped.ts`, `list` can keep rows with the same value in the order they were added.
 
 ## Usage data
 Next.js, the Stripe library and `onnxruntime-node` can send usage data. All three are switched off (`tests/api/usage-data.test.ts`, `tests/unit/telemetry.test.ts`).

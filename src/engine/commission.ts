@@ -6,9 +6,15 @@ export const plain = (s: string) => s.toLowerCase().normalize("NFKD").replace(/[
 
 /** The rate that names the most: customer and product, then customer, then product, then everyone. Among equals, the one that began last. */
 export function rateFor(terms: Terms, customer: string, product: string, date: string): Rate | null {
+  const top = ratesFor(terms, customer, product, date);
+  return top.length === 1 ? top[0]! : null;
+}
+/** None, one, or the rates that differ though they name the same and began on the same day. Then nobody can say which one counts. */
+export function ratesFor(terms: Terms, customer: string, product: string, date: string): Rate[] {
   const fits = terms.rates.filter((r) => (!r.customer || plain(r.customer) === plain(customer)) && (!r.product || plain(r.product) === plain(product)) && (!r.from || date >= r.from) && (!r.to || date <= r.to));
   const rank = (r: Rate) => (r.customer ? 2 : 0) + (r.product ? 1 : 0);
-  return fits.sort((a, b) => rank(b) - rank(a) || (b.from ?? "").localeCompare(a.from ?? ""))[0] ?? null;
+  const [first, ...others] = fits.sort((a, b) => rank(b) - rank(a) || (b.from ?? "").localeCompare(a.from ?? "")), gives = (r: Rate) => JSON.stringify(r.tiers?.length ? r.tiers.map((t) => [t.upTo, t.pct]) : (r.pct ?? 0));
+  return first ? [first, ...others.filter((r) => rank(r) === rank(first) && (r.from ?? "") === (first.from ?? "") && gives(r) !== gives(first))] : [];
 }
 
 const SCALE = 100 * 10_000;
@@ -35,22 +41,24 @@ export function commission(rate: Rate, amount: number, split: number, before = 0
 export type Earning = {
   id: string; orderId: string; orderNo: string; invoice: string; customer: string; product: string; placed: string | null;
   sales: number; rate: Rate | null; split: number; commission: number;
+  /** Rates that can't both count. Then `rate` is null until a person settles it. */
+  clash: Rate[];
   /** Null while it has not happened yet. */
   earned: string | null; due: string | null; shipped: string | null; paidOn: string | null;
 };
 
 export const dueOn = (terms: Terms, earned: string) => (terms.pays ? addDays(terms.pays.from === "month-end" ? monthEnd(earned) : earned, terms.pays.days) : null);
 
-/** Everything an order has earned or will earn. What has not shipped is one earning with no date. */
+/** Everything an order has earned or will earn. What has not shipped is one earning with no date. Shipments of one day stay in the order given. */
 export function earnings(terms: Terms, o: Order): Earning[] {
-  const split = o.split ?? terms.split, on = o.placed ?? o.shipments.map((s) => s.date).sort()[0] ?? "", rate = on ? rateFor(terms, o.customer, o.product, on) : rateFor({ ...terms, rates: terms.rates.filter((r) => !r.from && !r.to) }, o.customer, o.product, "");
+  const split = o.split ?? terms.split, on = o.placed ?? o.shipments.map((s) => s.date).sort()[0] ?? "", rates = on ? ratesFor(terms, o.customer, o.product, on) : ratesFor({ ...terms, rates: terms.rates.filter((r) => !r.from && !r.to) }, o.customer, o.product, ""), rate = rates.length === 1 ? rates[0]! : null, clash = rates.length > 1 ? rates : [];
   const make = (id: string, sales: number, before: number, x: { invoice?: string; earned: string | null; shipped?: string | null; paidOn?: string | null }): Earning => ({
-    id, orderId: o.id, orderNo: o.no, invoice: x.invoice ?? "", customer: o.customer, product: o.product, placed: o.placed, sales, rate, split, commission: rate ? commission(rate, sales, split, before) : 0,
+    id, orderId: o.id, orderNo: o.no, invoice: x.invoice ?? "", customer: o.customer, product: o.product, placed: o.placed, sales, rate, clash, split, commission: rate ? commission(rate, sales, split, before) : 0,
     earned: x.earned, due: x.earned && dueOn(terms, x.earned), shipped: x.shipped ?? null, paidOn: x.paidOn ?? null,
   });
   if (terms.earned === "booked") return o.cancelled ? [] : [make(`${o.id}:order`, o.amount, 0, { earned: o.placed })];
   let sent = 0;
-  const out = [...o.shipments].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)).map((s) => {
+  const out = [...o.shipments].sort((a, b) => a.date.localeCompare(b.date)).map((s) => {
     const e = make(`${o.id}:${s.id}`, s.amount, sent, { invoice: s.invoice, shipped: s.date, paidOn: s.paidOn ?? null, earned: terms.earned === "shipped" ? s.date : (s.paidOn ?? null) });
     sent += s.amount;
     return e;

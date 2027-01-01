@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, type Page, test } from "@playwright/test";
+import Database from "better-sqlite3";
 import { pdfWords } from "../../src/engine/read/pdf.ts";
 import { layouts, pdf, type Truth } from "../made/statements.ts";
 import { checkPage, lastMail, linkIn, newEmail, openMenu, password, signIn, signUp } from "./helpers";
@@ -231,4 +232,34 @@ test("wrong password says so", async ({ page }) => {
 
 test("every public page is accessible and fits the screen", async ({ page }) => {
   for (const path of site) { await page.goto(path); await checkPage(page); }
+});
+
+test("shipments of one day and rates of one day are not guessed at", async ({ page }) => {
+  await signUp(page, "Owner", "One Day Reps");
+  const call = (method: string, path: string, body: object) => page.evaluate(async ([m, p, b]) => { const r = await fetch(p!, { method: m, headers: { "content-type": "application/json" }, body: b }); if (!r.ok) throw new Error(await r.text()); return r.json(); }, [method, path, JSON.stringify(body)]);
+  const terms = { rates: [{ tiers: [{ upTo: 100_000, pct: 10 }, { upTo: null, pct: 5 }] }], split: 100, earned: "shipped", pays: null, tail: { orders: "all" } };
+  const home = `/principals/${(await call("POST", "/api/principals", { name: "Same Day Valve", terms })).principal.id}`;
+  for (const no of ["71", "72"]) await call("POST", `/api${home}/orders`, { no, customer: "Birch Supply", placed_on: "2026-05-04", amount: 200_000, shipments: ["a", "b"].map((x) => ({ shipped_on: "2026-06-02", invoice: no + x, amount: 100_000 })) });
+  const { statement } = await call("POST", `/api${home}/statements`, { typed: true }), line = (no: string, x: string, commission: number) => ({ order_no: no, invoice: no + x, customer: "Birch Supply", invoice_date: "2026-06-02", sales: 100_000, pct: null, commission });
+  await call("PUT", `/api/statements/${statement.id}`, { through: "2026-06-30", total: null, lines: [line("71", "a", 5000), line("71", "b", 10_000), line("72", "a", 5000), line("72", "b", 8000)] });
+  await page.goto(`/app${home}`);
+  await expect(page.getByRole("heading", { name: "$20.00 short on 1 order" })).toBeVisible();
+  const ask = page.getByLabel("Message about what is short");
+  await expect(ask).toHaveValue(/Order 72, invoice 72b/); await expect(ask).not.toHaveValue(/Order 71/);
+  await page.getByText("3 payments right to the cent").click();
+  await expect(page.getByText("Together they come out right.").first()).toBeVisible();
+  await checkPage(page);
+  await page.goto(`/app${home}/agreement`);
+  await page.getByRole("button", { name: "Add another rate" }).click();
+  await page.getByLabel("Rate, %").last().fill("7");
+  await page.getByRole("button", { name: "Save the agreement" }).click();
+  await expect(page.getByText(/and rate 2 \(7%\) are both for all customers and products, and neither has a first day/)).toBeVisible();
+  // Saved like that before it was refused.
+  const db = new Database(".e2e-data/app.db");
+  db.prepare("update principal set terms = ? where name = 'Same Day Valve'").run(JSON.stringify({ ...terms, rates: [{ pct: 5 }, { pct: 7 }] })); db.close();
+  await page.goto(`/app${home}`);
+  await expect(page.getByRole("heading", { name: "Nothing is short" })).toBeVisible();
+  await expect(page.getByText("The agreement has two rates for this sale that begin on the same day: 5% and 7%. Settle which one counts first.").first()).toBeVisible();
+  await expect(page.getByRole("link", { name: "Settle the rates in the agreement" }).first()).toBeVisible();
+  await checkPage(page);
 });
