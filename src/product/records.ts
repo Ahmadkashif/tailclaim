@@ -13,16 +13,18 @@ import { db } from "../server/db.ts";
 import { Oops } from "../server/errors.ts";
 import type { Scoped } from "../server/scoped.ts";
 import { today } from "../server/zone.ts";
+import type { Finished } from "./finished.ts";
+import { plainLines } from "./kept.ts";
 
 export type PrincipalRow = { id: string; name: string; address: string; contact: string; terms: string; words: string; agreement_date: string | null; ended_on: string | null; ended_by: "principal" | "agency" | null; notice_on: string | null; notice_end: string | null; handled_money: number; law_state: string | null; law_fits: number; law_by: string; created_at: string };
 export type OrderRow = { id: string; principal_id: string; no: string; customer: string; product: string; placed_on: string | null; amount: number; split: number | null; cancelled_on: string | null; quote_no: string | null; note: string };
 export type ShipmentRow = { id: string; order_id: string; shipped_on: string; invoice: string; amount: number; paid_on: string | null };
 export type QuoteRow = { id: string; principal_id: string; no: string; customer: string; product: string; quoted_on: string; amount: number };
-export type StatementRow = { id: string; principal_id: string; state: "draft" | "checked"; how: "text" | "picture" | "table" | "typed"; file_id: string | null; file_name: string; through: string | null; total: number | null; grid: string; columns: string; pages: string; checked_by: string; checked_at: string | null; created_at: string };
+export type StatementRow = { id: string; principal_id: string; state: "draft" | "checked"; how: "text" | "picture" | "table" | "typed"; file_id: string | null; file_name: string; through: string | null; total: number | null; grid: string; columns: string; pages: string; checked_by: string; checked_at: string | null; created_at: string } & Finished;
 export type LineRow = { id: string; statement_id: string; position: number; order_no: string; invoice: string; customer: string; invoice_date: string | null; sales: number | null; pct: number | null; commission: number };
 export type DecisionRow = { id: string; kind: "short" | "claim"; key: string; choice: "asked" | "settled" | "dropped" | "in" | "out"; note: string; by_name: string; updated_at: string };
 export type PaymentRow = { id: string; principal_id: string; received_on: string; amount: number; note: string };
-export type LetterRow = { id: string; principal_id: string; dated: string; body: string; schedule: string; owed: number; sent_on: string | null; tracking: string; answered_on: string | null; answer_note: string; created_at: string };
+export type LetterRow = { id: string; principal_id: string; dated: string; body: string; schedule: string; owed: number; sent_on: string | null; tracking: string; answered_on: string | null; answer_note: string; created_at: string } & Finished;
 export type StoredPage = { width: number; height: number; file: string | null };
 export type StoredGrid = Grid & { head: number; sure: boolean; unsure: string[] };
 export type Words = Partial<Record<"rates" | "split" | "earned" | "pays" | "tail" | "quotes", string>>;
@@ -153,8 +155,11 @@ export function checkStatement(ws: W, id: string, given: z.infer<typeof CheckSha
   const s = ws.data.get<StatementRow>("statement", id, "That statement"), sum = given.lines.reduce((n, l) => n + l.commission, 0);
   if (given.total !== null && given.total !== sum && !given.agree) throw new Oops(409, "The lines do not add up to the total on the statement. Correct a line or the total, or say that you want to keep it as it is.", "total_differs");
   db().transaction(() => {
-    for (const l of statementLines(ws, id)) ws.data.remove("statement_line", l.id);
+    const old = statementLines(ws, id), was = JSON.stringify(plainLines(old));
+    for (const l of old) ws.data.remove("statement_line", l.id);
     given.lines.forEach((l, position) => ws.data.insert("statement_line", { ...l, position, statement_id: id }));
+    // What somebody checked stays, unless it is the same again.
+    if (s.state === "checked" && (s.through !== given.through || s.total !== given.total || was !== JSON.stringify(plainLines(statementLines(ws, id))))) ws.data.insert("checked_statement", { statement_id: id, through: s.through, total: s.total, lines: was, checked_by: s.checked_by, checked_at: s.checked_at ?? "", changed_by: by });
     ws.data.update("statement", id, { state: "checked", through: given.through, total: given.total, checked_by: by, checked_at: new Date().toISOString() });
   })();
   return s;
@@ -193,9 +198,10 @@ export function decide(ws: W, principalId: string, d: z.infer<typeof DecideShape
   const b = book(ws, principalId), r = b.checked.results.find((x) => x.earning.id === d.key);
   if (!r) throw new Oops(404, "That order is not here any more. Reload the page.");
   const old = b.decisions.find((x) => x.kind === d.kind && x.key === d.key);
-  if (d.choice === null) { if (old) ws.data.remove("decision", old.id); return r; }
+  const was = old && { choice: old.choice, note: old.note, by: old.by_name, at: old.updated_at };
+  if (d.choice === null) { if (old) ws.data.remove("decision", old.id); return { ...r, was }; }
   if (d.kind === "claim" && d.choice === "in" && !r.earning.rate) throw new Oops(400, "The agreement has no rate for this sale. Add the rate first, then it can be counted.");
   const row = { choice: d.choice, note: d.note, by_name: by };
   if (old) ws.data.update("decision", old.id, row); else ws.data.insert("decision", { id: randomUUID(), principal_id: principalId, kind: d.kind, key: d.key, ...row });
-  return r;
+  return { ...r, was };
 }

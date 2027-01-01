@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { dollars } from "@/engine/money";
+import { assertCanDelete } from "@/product/finished";
+import { WHY } from "@/product/kept";
 import { Day, type LetterRow } from "@/product/records";
 import { api } from "@/server/api";
+import { db } from "@/server/db";
 import { Oops } from "@/server/errors";
 
 const day = Day.nullable().optional();
@@ -17,11 +20,15 @@ export const PATCH = api(async ({ ws, params, body }) => {
   if (sent && sent < old.dated) throw new Oops(400, "The letter was made after that day.");
   if (answered && !sent) throw new Oops(400, "Enter the day the letter was sent first.");
   if (answered && answered < sent!) throw new Oops(400, "The answer can't come before the letter.");
-  const l = ws.data.update<LetterRow>("letter", old.id, given);
-  ws.record("letter.changed", old.dated, { sent_on: old.sent_on, answered_on: old.answered_on }, { sent_on: l.sent_on, answered_on: l.answered_on });
+  const dates = (l: LetterRow) => ({ sent_on: l.sent_on, tracking: l.tracking, answered_on: l.answered_on, answer_note: l.answer_note });
+  db().transaction(() => {
+    const l = ws.data.update<LetterRow>("letter", old.id, given);
+    if (old.sent_on && !l.sent_on) ws.data.insert("sent_letter", { letter_id: old.id, body: old.body, ...dates(old), back_by: ws.user.name });
+    ws.record("letter.changed", old.dated, dates(old), dates(l));
+  })();
 });
 export const DELETE = api(({ ws, params }) => {
-  const l = ws.data.get<LetterRow>("letter", params.id!, "That letter");
+  const l = ws.data.get<LetterRow>("letter", params.id!, "That letter"); assertCanDelete(ws, l, WHY.letter);
   if (l.sent_on) throw new Oops(409, "This letter was sent. Clear the day it was sent before you delete it.");
-  ws.data.remove("letter", l.id); ws.record("letter.deleted", l.dated, { owed: l.owed });
+  ws.data.remove("letter", l.id); ws.record("letter.deleted", l.dated, { owed: l.owed, body: l.body, tracking: l.tracking, answer_note: l.answer_note });
 });

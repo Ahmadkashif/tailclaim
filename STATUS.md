@@ -24,7 +24,7 @@ The folder was copied without build output, installed from the lock file and run
 |---|---|
 | Dependency audit | 0 known problems |
 | Types | no errors |
-| Unit and API tests | 116 of 116 pass |
+| Unit and API tests | 132 of 132 pass on 2027-01-01 |
 | Browser tests, laptop and phone at 360 px, with accessibility checks | 18 of 18 pass |
 | Lighthouse, home, phone and laptop | 100 performance, accessibility, best practices and search |
 | Lighthouse, pricing, method and state laws | 96 to 100 performance, 100 for the rest. Pricing on a phone scored 89 once on a busy machine, then 99, 96 and 100 |
