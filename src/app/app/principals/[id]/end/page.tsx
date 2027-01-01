@@ -9,7 +9,8 @@ import { addDays, later } from "@/engine/dates";
 import { laws } from "@/engine/law";
 import { lateWords } from "@/product/letters";
 import { onPage } from "@/product/page";
-import { type LetterRow, today } from "@/product/records";
+import type { LetterRow } from "@/product/records";
+import { today } from "@/server/zone";
 import { nice, plural, usd } from "@/product/words";
 export const metadata: Metadata = { title: "Claim" };
 

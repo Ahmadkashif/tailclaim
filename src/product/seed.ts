@@ -4,16 +4,17 @@ import { addDays, monthEnd } from "../engine/dates.ts";
 import { tableGrid } from "../engine/read/pages.ts";
 import type { Terms } from "../engine/types.ts";
 import type { Scoped } from "../server/scoped.ts";
+import { today } from "../server/zone.ts";
 import { letterBody, scheduleOf } from "./letters.ts";
 import { gridFrom } from "./reading.ts";
-import { book, checkStatement, decide, LineShape, OrderShape, PrincipalShape, saveOrder, savePrincipal, type StatementRow, today, type Words } from "./records.ts";
+import { book, checkStatement, decide, LineShape, OrderShape, PrincipalShape, saveOrder, savePrincipal, type StatementRow, type Words } from "./records.ts";
 
 const AGENCY = "Fairlane Rep Group (sample)", WHO = "Sam Sample";
 type Given = { no: string; customer: string; product: string; placed: string; amount: number; quote?: string; split?: number; ships: [after: number, part: number, paidAfter: number | null][] };
 
 /** Fills a sample workspace. Every company, person and amount here is made up. */
-export function seedSample({ data }: { id: string; data: Scoped }) {
-  const ws = { data }, now = today();
+export function seedSample({ id, data }: { id: string; data: Scoped }) {
+  const ws = { id, data }, now = today(ws);
   /** The last day of the month so many months ago. */
   const month = (back: number) => { const [y, m] = now.split("-").map(Number) as [number, number]; return monthEnd(new Date(Date.UTC(y, m - 1 - back, 1)).toISOString().slice(0, 10)); };
   const day = (back: number, d: number) => `${month(back).slice(0, 8)}${String(d).padStart(2, "0")}`;
