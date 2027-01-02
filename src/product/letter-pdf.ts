@@ -1,6 +1,6 @@
 import { PDFDocument, type PDFFont, type PDFPage, rgb, StandardFonts } from "pdf-lib";
 import { dollars } from "../engine/money.ts";
-import { DRAFT, long, type Schedule } from "./letters.ts";
+import { DRAFT, long, PART, type Schedule } from "./letters.ts";
 
 /** Letters the printed face does not have become their plain form. */
 const plain = (s: string) => s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[^\n\x20-\x7e\xa1-\xff]/g, (c) => c.normalize("NFD").replace(/[^\x20-\x7e]/g, "") || "?");
@@ -42,7 +42,7 @@ export async function schedulePdf(s: Schedule, dated: string): Promise<Uint8Arra
   const room = (h: number) => { if (y - h < 54) { top(); heads(); } };
   top(); put(`Commission schedule: ${s.principal}`, edge, bold, 14); y -= 17;
   put(`Prepared by ${s.agency} on ${long(dated)}. The line ended on ${long(s.ended)}.`, edge, font, 9.5, grey); y -= 26;
-  for (const [group, title, sum] of [["owed", "Owed now", s.owed], ["later", "Covered, not yet earned", s.later]] as const) {
+  for (const [group, title, sum] of [["owed", PART.owed, s.owed], ["due", PART.due, s.notDue ?? 0], ["later", PART.later, s.later]] as const) {
     const rows = s.rows.filter((r) => r.group === group);
     if (!rows.length) continue;
     if (y < 130) top();

@@ -58,7 +58,7 @@ describe("checking a statement", () => {
   it("names sales that are too low", () => { expect(one([{ sales: 900_000, commission: 45_000 }]).results[0]).toMatchObject({ short: 5_000, why: ["The statement counts $9,000.00 of sales. The order shows $10,000.00."] }); });
   it("misses an order only once it is due", () => { expect(one([], undefined, undefined, "2026-10-29").results[0]!.state).toBe("not-due"); expect(one([], undefined, undefined, "2026-10-30").results[0]).toMatchObject({ state: "missing", short: 50_000 }); });
   it("does not count a line twice", () => { const c = one([{}, {}]); expect(c.results[0]!.state).toBe("right"); expect(c.loose[0]).toMatchObject({ why: "same line twice" }); });
-  it("shows a deduction with no return behind it", () => { const c = one([{}, { commission: -5_000, sales: -100_000 }]); expect(c.results[0]!.state).toBe("right"); expect(c.loose[0]).toMatchObject({ why: "taken back" }); });
+  it("counts a deduction with no return behind it as not received", () => { const c = one([{}, { commission: -5_000, sales: -100_000 }]); expect(c.results[0]).toMatchObject({ state: "short", short: 5_000, paid: 45_000, why: ["$50.00 of commission was taken back, and no return on the order explains it."] }); expect(c.loose).toEqual([]); });
   it("adds a later payment for the rest", () => { expect(one([{ commission: 40_000 }, { commission: 10_000, sales: 0 }]).results[0]).toMatchObject({ state: "right", paid: 50_000 }); });
   it("says which order a loose line may belong to, and leaves the choice open", () => { const c = one([{ order: "", invoice: "" }]); expect(c.results[0]!.state).toBe("missing"); expect(c.loose[0]).toMatchObject({ why: "no order", near: ["o1:a"] }); });
   it("matches part shipments by invoice, in any order and with other zeros", () => {
@@ -211,7 +211,7 @@ describe("what is owed when a line ends", () => {
       const next = order({ id: "o3", no: "3", shipments: [{ ...ship("n", "2026-12-20", 2_000_000), paidOn: null }] }), all = [next, ...two], left = (state: string | null, amount: number) => claim({ terms: terms(), orders: all, quotes: [], results: check(all.flatMap((o) => earnings(terms(), o)), [], "2026-12-31").results, ending: { ...base, noticeEnd: null }, state, today: "2026-12-31", payments: [{ on: "2026-12-30", amount }] });
       for (const s of ["MD", null]) expect(left(s, 150_000).items.map((i) => [i.result.earning.orderNo, i.left])).toEqual([["3", 100_000], ["1", 0], ["2", 50_000]]);
       // Kansas has no penalty for an order that shipped later, even when it is due.
-      expect(left("KS", 200_000)).toMatchObject({ owed: 300_000, overdue: 0, most: 0 }); expect(left("KS", 250_000).items[0]!.left).toBe(50_000);
+      expect(left("KS", 200_000)).toMatchObject({ owed: 200_000, notDue: 100_000, overdue: 0, most: 0 }); expect(left("KS", 250_000).items[0]!.left).toBe(50_000);
     });
     it("is never more than what is left, also when a return was counted in", () => {
       const back = order({ id: "r", no: "9", shipments: [ship("r1", "2026-09-12", -600_000)] }), all = [...two, back], c = claim({ terms: terms(), orders: all, quotes: [], results: check(all.flatMap((o) => earnings(terms(), o)), [], "2026-12-31").results, ending: { ...base, noticeEnd: null }, state: "MD", today: "2026-12-31", choices: { "r:r1": "in" }, payments: [{ on: "2026-12-30", amount: 50_000 }] });

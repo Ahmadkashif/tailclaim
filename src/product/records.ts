@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { alone, check, rateWords } from "../engine/check.ts";
 import { claim, type Choices } from "../engine/claim.ts";
-import { earnings, plain } from "../engine/commission.ts";
+import { earnings, type Near, nearFor, plain } from "../engine/commission.ts";
 import { daysBetween, isDay } from "../engine/dates.ts";
 import { laws } from "../engine/law.ts";
 import { cents } from "../engine/money.ts";
@@ -57,6 +57,8 @@ export const TermsShape = z.object({
       x.addIssue({ code: "custom", message: `Rate ${first + 1} (${rateWords(rates[first]!)}) and rate ${i + 1} (${rateWords(r)}) are both for ${who}, and ${r.from ? "begin on the same day" : "neither has a first day"}. Keep one, or give one of them another first day` });
     });
   }),
+  /** Kept as they were when a form leaves them out. */
+  names: z.array(z.object({ what: z.enum(["customer", "product"]), name: text(200).min(1), as: text(200).min(1).nullable() })).max(2000).optional(),
   split: Pct,
   earned: z.enum(["booked", "shipped", "paid"]),
   pays: z.object({ days: z.number().int().min(0).max(365), from: z.enum(["day", "month-end"]) }).nullable(),
@@ -87,7 +89,17 @@ export const wordsOf = (p: PrincipalRow) => JSON.parse(p.words) as Words;
 export function savePrincipal(ws: W, given: z.infer<typeof PrincipalShape>, id?: string) {
   const twin = ws.data.list<PrincipalRow>("principal", { limit: ALL }).find((p) => p.id !== id && p.name.toLowerCase() === given.name.toLowerCase());
   if (twin) throw new Oops(409, `You already have a principal called ${twin.name}.`, "same_name");
+  if (id && !given.terms.names) { const { names } = termsOf(principal(ws, id)); if (names) given = { ...given, terms: { ...given.terms, names } }; }
   return id ? ws.data.update<PrincipalRow>("principal", id, given, "That principal") : ws.data.insert<PrincipalRow>("principal", given);
+}
+
+export const NameShape = z.object({ what: z.enum(["customer", "product"]), name: text(200).min(1), /** True: the same. False: another one. Null: ask again. */ same: z.boolean().nullable(), as: text(200).default("") });
+/** Keeps what a person said about a name. Every sum is worked out again from it. */
+export function settleName(ws: W, id: string, v: z.infer<typeof NameShape>) {
+  const p = principal(ws, id), terms = termsOf(p), rest = (terms.names ?? []).filter((n) => !(n.what === v.what && plain(n.name) === plain(v.name)));
+  if (v.same && !terms.rates.some((r) => plain(r[v.what] ?? "") === plain(v.as) && plain(v.as))) throw new Oops(400, "That name is not in the agreement any more. Reload the page.");
+  ws.data.update("principal", id, { terms: { ...terms, names: v.same === null ? rest : [...rest, { what: v.what, name: v.name, as: v.same ? v.as : null }] } }, "That principal");
+  return p;
 }
 
 export function saveOrder(ws: W, principalId: string, given: z.infer<typeof OrderShape>, id?: string): OrderRow {
@@ -190,26 +202,33 @@ export function book(ws: W, principalId: string, on = today(ws)) {
   const from = new Map((db().prepare("select l.id, l.statement_id from statement_line l join statement s on s.id = l.statement_id where s.principal_id = ?").all(principalId) as { id: string; statement_id: string }[]).map((l) => [l.id, l.statement_id]));
   const checked = check(orders.flatMap((o) => earnings(terms, o)), lines, through);
   const decisions = ws.data.list<DecisionRow>("decision", { where, limit: ALL }), said = new Map(decisions.filter((d) => d.kind === "short").map((d) => [d.key, d]));
-  const loose = checked.loose.map((l) => ({ ...l, alone: l.why === "no order" ? alone(terms, l.line) : null }));
+  const loose = checked.loose.map((l) => ({ ...l, near_name: l.why === "no order" ? nearFor(terms, l.line.customer, "", l.line.date) : null, said: said.get(l.line.id), alone: l.why === "no order" ? alone(terms, l.line) : null }));
   /** Short and still open: nobody has settled it or let it go. */
   const open = checked.results.filter((r) => (r.state === "short" || r.state === "missing") && !["settled", "dropped"].includes(said.get(r.earning.id)?.choice ?? ""));
+  /** Commission taken back on lines that fit no order, until somebody settles it. */
+  const back = loose.filter((l) => l.why === "taken back" && !["settled", "dropped"].includes(l.said?.choice ?? "")), backSum = -back.reduce((n, l) => n + l.line.commission, 0);
+  const names = new Map<string, Near & { orders: number }>();
+  for (const n of [...new Map(checked.results.filter((r) => r.earning.near).map((r) => [r.earning.orderId, r.earning.near!])).values(), ...loose.flatMap((l) => l.near_name ?? [])]) { const k = `${n.what} ${plain(n.name)}`, have = names.get(k); if (have) have.orders++; else names.set(k, { ...n, orders: 1 }); }
+  const noRate = new Set(checked.results.filter((r) => r.state === "no-rate").map((r) => r.earning.orderId)).size;
   const payments = ws.data.list<PaymentRow>("payment", { where, order: "received_on", limit: ALL }), received = payments.reduce((n, x) => n + x.amount, 0);
   const choices: Choices = Object.fromEntries(decisions.filter((d) => d.kind === "claim").map((d) => [d.key, d.choice as "in" | "out"]));
   const ended = p.ended_on ? claim({ terms, orders, quotes, results: checked.results, today: on, choices, payments: payments.map((x) => ({ on: x.received_on, amount: x.amount })), state: p.law_fits ? p.law_state : null, ending: { end: p.ended_on, by: p.ended_by!, noticeDays: p.notice_on ? daysBetween(p.notice_on, p.ended_on) : null, noticeEnd: p.notice_end, handledMoney: !!p.handled_money } }) : null;
   const paid = lines.reduce((n, l) => n + l.commission, 0);
-  return { p, terms, words: wordsOf(p), orders, quotes, statements, through, lines, from, checked: { ...checked, loose }, open, openShort: open.reduce((n, r) => n + r.short, 0), looseShort: loose.reduce((n, l) => n + Math.max(0, l.alone?.short ?? 0), 0), said, decisions, payments, received, claim: ended, left: ended ? Math.max(0, ended.owed - received) : 0, paid };
+  return { p, terms, words: wordsOf(p), orders, quotes, statements, through, lines, from, checked: { ...checked, loose }, back, backSum, /** Names that look like one in the agreement. */ names: [...names.values()], /** Orders that can't be judged yet. */ noRate, open, openShort: open.reduce((n, r) => n + r.short, 0), looseShort: loose.reduce((n, l) => n + Math.max(0, l.alone?.short ?? 0), 0), said, decisions, payments, received, claim: ended, left: ended ? Math.max(0, ended.owed - received) : 0, paid };
 }
 
 export const DecideShape = z.object({ kind: z.enum(["short", "claim"]), key: z.string().min(3).max(140), choice: z.enum(["asked", "settled", "dropped", "in", "out"]).nullable(), note: text(1000).default("") })
   .refine((d) => d.choice === null || (d.kind === "claim") === (d.choice === "in" || d.choice === "out"), "That is not a choice here");
 export function decide(ws: W, principalId: string, d: z.infer<typeof DecideShape>, by: string) {
   const b = book(ws, principalId), r = b.checked.results.find((x) => x.earning.id === d.key);
-  if (!r) throw new Oops(404, "That order is not here any more. Reload the page.");
+  const l = r || d.kind === "claim" ? undefined : b.checked.loose.find((x) => x.line.id === d.key && x.why === "taken back");
+  if (!r && !l) throw new Oops(404, "That order is not here any more. Reload the page.");
+  const subject = r ? `Order ${r.earning.orderNo}${r.earning.invoice ? `, invoice ${r.earning.invoice}` : ""}` : `Commission taken back, ${l!.line.order || l!.line.invoice || l!.line.customer || "no number"}`;
   const old = b.decisions.find((x) => x.kind === d.kind && x.key === d.key);
   const was = old && { choice: old.choice, note: old.note, by: old.by_name, at: old.updated_at };
-  if (d.choice === null) { if (old) ws.data.remove("decision", old.id); return { ...r, was }; }
-  if (d.kind === "claim" && d.choice === "in" && !r.earning.rate) throw new Oops(400, r.earning.clash.length ? "The agreement has more than one rate for this sale. Settle which one counts first, then it can be counted." : "The agreement has no rate for this sale. Add the rate first, then it can be counted.");
+  if (d.choice === null) { if (old) ws.data.remove("decision", old.id); return { subject, was }; }
+  if (d.kind === "claim" && d.choice === "in" && !r!.earning.rate) throw new Oops(400, r!.earning.near ? r!.why.join(" ") : r!.earning.clash.length ? "The agreement has more than one rate for this sale. Settle which one counts first, then it can be counted." : "The agreement has no rate for this sale. Add the rate first, then it can be counted.");
   const row = { choice: d.choice, note: d.note, by_name: by };
   if (old) ws.data.update("decision", old.id, row); else ws.data.insert("decision", { id: randomUUID(), principal_id: principalId, kind: d.kind, key: d.key, ...row });
-  return { ...r, was };
+  return { subject, was };
 }

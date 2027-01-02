@@ -1,8 +1,11 @@
 export type Tier = { upTo: number | null; pct: number };
 /** A rate for some of the sales. Blank customer or product means all of them. */
 export type Rate = { customer?: string; product?: string; from?: string; to?: string; pct?: number; tiers?: Tier[] };
+/** Somebody said whether a name on an order is the one the agreement means. `as` null: it is somebody else. */
+export type Settled = { what: "customer" | "product"; name: string; as: string | null };
 export type Terms = {
   rates: Rate[];
+  names?: Settled[];
   /** The agency's part when it shares commission, in percent. An order can have its own. */
   split: number;
   earned: "booked" | "shipped" | "paid";
