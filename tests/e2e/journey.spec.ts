@@ -126,6 +126,31 @@ test("a silent agreement leaves the order to the owner, and a statement can be t
   await expect(page.getByText("Counted by Owner")).toBeVisible();
 });
 
+test("money taken back, a name written another way, and a payment that is not due yet", async ({ page }) => {
+  test.setTimeout(180_000); const errors: string[] = []; page.on("pageerror", (e) => errors.push(e.message));
+  await signUp(page, "Owner", "Third Reps"); const post = async (path: string, data: object, method = "POST") => { const r = await page.request.fetch(path, { method, data, headers: { origin: new URL(page.url()).origin } }); expect(r.ok(), `${path} ${r.status()}`).toBe(true); return r.json().catch(() => ({})); };
+  const now = new Date().toISOString().slice(0, 10), id = (await post("/api/principals", { name: "Corbin Pump", terms: { rates: [{ pct: 5 }, { customer: "Fern Supply", pct: 7 }], split: 100, earned: "shipped", pays: { days: 30, from: "month-end" }, tail: { orders: "all" } } })).principal.id as string, at = `/api/principals/${id}`;
+  const order = (no: string, customer: string, shipped_on: string) => post(`${at}/orders`, { no, customer, placed_on: "2026-06-01", amount: 1_000_000, shipments: [{ shipped_on, invoice: `I-${no}`, amount: 1_000_000 }] });
+  await order("A1", "Birch", "2026-07-10"); await order("A2", "Fern Supply Co.", "2026-07-12");
+  const line = (order_no: string, commission: number, customer = "Birch") => ({ order_no, invoice: "", customer, invoice_date: null, sales: null, pct: null, commission }), put = async (through: string, lines: object[]) => post(`/api/statements/${(await post(`${at}/statements`, { typed: true })).statement.id}`, { through, total: null, lines }, "PUT");
+  await put("2026-10-31", [line("A1", 50_000), line("A2", 50_000, "Fern Supply Co.")]); await put("2026-11-30", [line("A1", -50_000), line("", -7_000, "Delmar")]);
+
+  await page.goto(`/app/principals/${id}`);
+  await expect(page.getByRole("heading", { name: "$500.00 short on 1 order" })).toBeVisible(); await expect(page.getByText("$500.00 of commission was taken back, and no return on the order explains it.").first()).toBeVisible();
+  await expect(page.getByText("Another $70.00 was taken back, and no order explains it.")).toBeVisible(); await expect(page.getByText(/Is Fern Supply Co. the same customer as Fern Supply/)).toBeVisible(); await checkPage(page);
+  await page.goto(`/app/principals/${id}/end`); await page.getByLabel("Last day of the agreement").fill("2026-11-30"); await page.getByRole("button", { name: "Show me what is owed" }).click();
+  await expect(page.locator(".claim-top .figure")).toHaveText("$500.00"); await expect(page.getByText("Not known yet")).toHaveCount(4); await expect(page.getByText("Every order is paid")).toHaveCount(0); await checkPage(page);
+  await page.getByRole("button", { name: "Yes, the same, Fern Supply Co." }).click(); await expect(page.locator(".claim-top .figure")).toHaveText("$700.00");
+  await order("A3", "Birch", now); await page.reload(); await expect(page.locator(".claim-top .figure")).toHaveText("$700.00"); await expect(page.getByRole("heading", { name: /^Earned, not due yet/ })).toBeVisible(); await checkPage(page);
+
+  // Everything settled but one line that fits no order.
+  await put("2026-12-31", [line("A1", 50_000), line("A2", 20_000, "Fern Supply Co.")]); await page.goto(`/app/principals/${id}`); await expect(page.getByRole("heading", { name: "$70.00 was taken back, and no order explains it" })).toBeVisible(); await checkPage(page);
+  await page.goto("/app"); await checkPage(page); await page.goto(`/app/principals/${id}`);
+  await page.getByRole("button", { name: /^It is explained/ }).click(); await expect(page.getByRole("heading", { name: "Nothing is short", exact: true })).toBeVisible();
+  await page.goto(`/app/principals/${id}/agreement`); await expect(page.getByRole("heading", { name: "Names you settled" })).toBeVisible(); await checkPage(page);
+  await page.goto("/app/history"); await expect(page.getByText("Name settled: the same")).toBeVisible(); expect(errors).toEqual([]);
+});
+
 test("the tape on the home page moves, and every answer changes the sum", async ({ page }) => {
   await page.goto("/");
   const tape = page.getByRole("slider", { name: "Day the line ended" }), sum = page.locator(".answer b");

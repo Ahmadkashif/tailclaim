@@ -29,7 +29,7 @@ export default async function Page() {
         <section key={title}><h2>{title}</h2>
           <ul className="lines">{list.map((b) => { const drafts = b.statements.filter((s) => s.state === "draft"), to = b.p.ended_on ? `/app/principals/${b.p.id}/end` : `/app/principals/${b.p.id}`; return (
             <li key={b.p.id}><Link href={to}><b>{b.p.name}</b><span>{b.p.ended_on ? `Ended ${nice(b.p.ended_on)}` : b.through ? `Checked through ${nice(b.through)}` : "No statement checked yet"}. {plural(b.orders.length, "order")}.</span></Link>
-              <p className="amount">{b.p.ended_on ? <><b>{usd(b.left)}</b><span>left to collect</span></> : b.openShort ? <><b>{usd(b.openShort)}</b><span>short on {plural(b.open.length, "order")}</span></> : <span>{b.through ? "Nothing short" : "Nothing to check yet"}</span>}</p>
+              <p className="amount">{b.p.ended_on ? <><b>{usd(b.left)}</b><span>left to collect</span></> : b.openShort ? <><b>{usd(b.openShort)}</b><span>short on {plural(b.open.length, "order")}</span></> : <span>{b.back.length || b.noRate || b.looseShort ? "Not settled yet" : b.through ? "Nothing short" : "Nothing to check yet"}</span>}</p>
               {drafts.length > 0 && <p className="todo"><Link href={`/app/statements/${drafts[0]!.id}`}>{drafts.length === 1 ? "A statement waits" : `${drafts.length} statements wait`} to be checked</Link></p>}
               {!!b.claim?.decide && <p className="todo"><Link href={to}>{plural(b.claim.items.filter((i) => i.group === "decide").length, "order")} for you to decide</Link></p>}
             </li>); })}</ul></section>))}

@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { pdfWords } from "@/engine/read/pdf";
 import sharp from "sharp";
+import { addDays, monthEnd } from "@/engine/dates";
 import { strToU8, zipSync } from "fflate";
 import { drawPages, readTable } from "@/engine/read/pages";
 import { dayOf, guess, pctOf, take } from "@/engine/read/table";
@@ -224,3 +225,33 @@ it("fills the sample with finished work in every part", async () => {
   expect(orrin.claim.owed).toBeGreaterThan(0); expect(orrin.claim.later).toBeGreaterThan(0); expect(orrin.claim.received).toBe(150_000); expect(orrin.claim.law).toBe("MD"); expect(orrin.claim.overdue).toBeGreaterThan(0); expect(orrin.claim.overdue).toBeLessThanOrEqual(orrin.claim.left); expect(orrin.claim.most).toBe(3 * orrin.claim.overdue);
   expect(orrin.claim.items.filter((i: any) => i.group === "out")).toHaveLength(1);
 });
+
+const words = async (r: Response) => (await pdfWords(new Uint8Array(await r.arrayBuffer()))).flatMap((x) => x.words.map((w) => w.text)).join(" ");
+it("asks for commission that was paid and taken back, and never calls it paid", async () => {
+  const { p, id, at } = await make(); await p.ok("POST", `${at}/orders`, order("1"));
+  await statement(p, at, "2026-03-31", [line("1", 5000)]); await statement(p, at, "2026-04-30", [line("1", -5000, { sales: -100_000 }), line("99", -700, { customer: "Delmar" })]);
+  let b = await p.ok("GET", at); expect(b.results[0]).toMatchObject({ state: "short", paid: 0, short: 5000 }); expect([b.short, b.taken_back]).toEqual([5000, 700]);
+  const ask = () => askText(book({ id: p.ws, data: scoped(p.ws) }, id), "Fairlane"); expect(ask()).toContain("took back $7.00 that we can't match to an order: $7.00 on order 99");
+  await p.ok("PUT", `${at}/end`, ending); const { letter } = await p.ok("POST", `${at}/letters`, { agency: "Fairlane", signer: "Sam" }), l = (await p.ok("GET", `/api/letters/${letter.id}`)).letter;
+  expect(l.owed).toBe(5000); expect(l.body).toContain("took back $7.00 that we can't match");
+  const key = b.loose.find((x: any) => x.why === "taken back").line.id; await p.ok("PUT", `${at}/decisions`, { kind: "short", key, choice: "settled", note: "Freight" });
+  b = await p.ok("GET", at); expect(b.taken_back).toBe(0); expect(ask()).not.toContain("took back"); await p.ok("PUT", `${at}/decisions`, { kind: "short", key, choice: null }); expect((await p.ok("GET", at)).taken_back).toBe(700);
+});
+it("asks about a name close to a listed one, and keeps the answer when the agreement is saved again", async () => {
+  const t = { rates: [{ pct: 5 }, { customer: "Fern Supply", pct: 7 }], split: 100, earned: "shipped", pays: { days: 30, from: "month-end" }, tail: { orders: "all" } }, { p, at } = await make({ terms: t });
+  await p.ok("POST", `${at}/orders`, order("1", { customer: "Fern Supply Co." })); await statement(p, at, "2026-03-31", [line("1", 5000, { customer: "Fern Supply Co." })]);
+  expect(await p.ok("GET", at)).toMatchObject({ short: 0, results: [{ state: "no-rate" }], names: [{ what: "customer", name: "Fern Supply Co.", as: "Fern Supply", orders: 1 }] });
+  const say = (same: boolean | null, as = "Fern Supply") => p.call("PUT", `${at}/names`, { what: "customer", name: "Fern Supply Co.", same, as });
+  expect((await say(true, "Nobody")).status).toBe(400); expect((await say(true)).status).toBe(200);
+  await p.ok("PATCH", at, principal("Orrin Pump", { terms: t })); expect(await p.ok("GET", at)).toMatchObject({ short: 2000, results: [{ state: "short" }], names: [] });
+  await say(false); expect((await p.ok("GET", at)).results[0].state).toBe("right"); await say(null); expect((await p.ok("GET", at)).names).toHaveLength(1);
+});
+it("keeps money that is not due yet out of what is asked for", async () => {
+  const { p, at } = await make(), now = today({ id: p.ws }), due = addDays(monthEnd(now), 30);
+  await p.ok("POST", `${at}/orders`, order("1", { placed_on: "2026-01-10", shipments: [{ shipped_on: now, invoice: "N", amount: 100_000 }] })); await p.ok("PUT", `${at}/end`, ending);
+  expect((await p.ok("GET", at)).claim).toMatchObject({ owed: 0, left: 0, not_due: 5000, items: [{ group: "due", due }] });
+  expect((await p.call("POST", `${at}/letters`, { agency: "Fairlane", signer: "Sam" })).status).toBe(409);
+  await p.ok("POST", `${at}/orders`, order("2")); const { letter } = await p.ok("POST", `${at}/letters`, { agency: "Fairlane", signer: "Sam" }), file = (k: string) => p.get(`/api/letters/${letter.id}/file?kind=${k}`);
+  const text = await words(await file("letter")); expect(text).toContain("Please pay $50.00 by"); expect(text).toContain("worth $50.00, that is earned but not due yet");
+  const s = await words(await file("schedule")); expect(s).toMatch(/Owed now \$50\.00/); expect(s).toMatch(/Earned, not due yet \$50\.00/); expect(await (await file("sheet")).text()).toMatch(/"Earned, not due yet",2?1?,?/);
+}, 30_000);

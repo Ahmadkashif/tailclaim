@@ -24,6 +24,7 @@ export const cases: Record<string, { make: (p: Person) => Promise<string>; chang
   "/api/principals/[id]/payments": { make: async (p) => `/api/principals/${await line(p)}/payments`, change: { received_on: "2026-02-01", amount: 1 } },
   "/api/principals/[id]/letters": { make: async (p) => `/api/principals/${await line(p)}/letters`, change: { agency: "stolen", signer: "stolen" } },
   "/api/orders/[id]": { make: async (p) => `/api/orders/${(await p.ok("POST", `/api/principals/${await line(p)}/orders`, order(`SECRET-A ${++n}`))).order.id}`, change: order("stolen") },
+  "/api/principals/[id]/names": { make: async (p) => `/api/principals/${await line(p)}/names`, change: { what: "customer", name: "stolen", same: false } },
   "/api/quotes/[id]": { make: async (p) => `/api/quotes/${(await p.ok("POST", `/api/principals/${await line(p)}/quotes`, { ...quote, no: `SECRET-A ${++n}` })).quote.id}`, change: { ...quote, no: "stolen" } },
   "/api/statements/[id]": { make: async (p) => `/api/statements/${(await p.ok("POST", `/api/principals/${await line(p)}/statements`, { typed: true })).statement.id}`, change: { through: "2026-01-31", total: null, lines: [{ commission: 1, sales: null, pct: null, customer: "stolen" }] } },
   "/api/payments/[id]": { make: async (p) => { const id = await ended(p); return `/api/payments/${(await p.ok("POST", `/api/principals/${id}/payments`, { received_on: "2026-02-01", amount: 100 })).payment.id}`; } },

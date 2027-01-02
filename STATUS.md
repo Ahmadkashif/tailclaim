@@ -24,8 +24,8 @@ The folder was copied without build output, installed from the lock file and run
 |---|---|
 | Dependency audit | 0 known problems |
 | Types | no errors |
-| Unit and API tests | 153 of 153 pass on 2027-01-01 |
-| Browser tests, laptop and phone at 360 px, with accessibility checks | 20 of 20 pass on 2027-01-01 |
+| Unit and API tests | 172 of 172 pass on 2027-01-02 |
+| Browser tests, laptop and phone at 360 px, with accessibility checks | 22 of 22 pass on 2027-01-02 |
 | Lighthouse, home, phone and laptop | 100 performance, accessibility, best practices and search |
 | Lighthouse, pricing, method and state laws | 96 to 100 performance, 100 for the rest. Pricing on a phone scored 89 once on a busy machine, then 99, 96 and 100 |
 | Home page size | 239 KB before pictures, 40 KB of pictures |
@@ -61,6 +61,13 @@ The most a law may add was worked out on the full commission, even after a payme
 - Lines of a statement with the same date were matched in a random order. They now go by their place on the statement.
 - Two rates for the same customer and product could begin on the same day, and the first in the list won. Saving that is now refused. Where it was saved before, the sale is not judged or claimed until a person settles it.
 - A letter keeps its words, its schedule and its sum as they were made (`tests/api/claim.test.ts`, "keeps the words and sums of a letter that was sent"). Only the claim beside it is worked out again.
+
+## Fixed on 2027-01-02
+- **Commission that was taken back counts as not received.** It was paid in October and taken back in November, and the order still said "right". Now it is short by that amount, in the list, in the message and on the claim. A line that takes money back and fits no order is shown beside the sums until someone settles it. `tests/unit/taken-back.test.ts`.
+- **A name close to one with its own rate asks first.** "Fern Supply Co." was checked at the general rate although the agreement gives "Fern Supply" 7%. Now no rate is used until a person says whether they are the same. Product names work the same way. Names that share only the first word are not asked about.
+- **Nothing is "owed now" before its day.** A shipped order waits under "Earned, not due yet" and the letter does not ask for it. An earlier day set by a state's law counts.
+- Letters that were saved before keep their words. Make them again if one of these touches them.
+- Known and not changed: an order without a product gets the general rate without a question, even when the agreement gives one product its own rate.
 
 ## Changed in the shared parts
 The isolation test makes a principal where it made a note. The Docker file also copies `.npmrc` and switches off usage data from the reading library, and it checks that the picture library arrived. In `src/server/scoped.ts`, `list` can keep rows with the same value in the order they were added.

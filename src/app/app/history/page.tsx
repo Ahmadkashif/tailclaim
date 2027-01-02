@@ -6,7 +6,7 @@ import { dayOf, zoneOf } from "@/server/zone";
 
 export const metadata: Metadata = { title: "History" };
 
-const PLAIN: Record<string, string> = { "workspace.zone": "Time zone changed", "statement.checked": "Statement checked and saved", "short.asked": "Asked about it", "short.settled": "Marked as settled", "short.dropped": "Let go", "short.undone": "Mark taken back", "claim.in": "Counted in the claim", "claim.out": "Left out of the claim", "claim.undone": "Decision taken back", "line.ended": "End of the line entered or changed", "line.reopened": "Line opened again", "principal.changed": "Agreement changed" };
+const PLAIN: Record<string, string> = { "workspace.zone": "Time zone changed", "statement.checked": "Statement checked and saved", "short.asked": "Asked about it", "short.settled": "Marked as settled", "short.dropped": "Let go", "name.same": "Name settled: the same", "name.other": "Name settled: another one", "name.undone": "Name open again", "short.undone": "Mark taken back", "claim.in": "Counted in the claim", "claim.out": "Left out of the claim", "claim.undone": "Decision taken back", "line.ended": "End of the line entered or changed", "line.reopened": "Line opened again", "principal.changed": "Agreement changed" };
 const say = (action: string) => { const s = PLAIN[action] ?? action.replace(".", " ").replaceAll("_", " "); return s[0]!.toUpperCase() + s.slice(1); };
 
 export default async function Page() {

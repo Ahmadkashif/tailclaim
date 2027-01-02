@@ -8,7 +8,7 @@ import type { Order, Terms } from "@/engine/types";
 import { nice, short } from "@/product/words";
 import { Key, Planner, type Strip } from "./planner";
 
-const FIRST = "2026-04-01", LAST = "2026-09-30", TODAY = "2026-10-01", SPAN = daysBetween(FIRST, LAST);
+const FIRST = "2026-04-01", LAST = "2026-09-30", /** By then the last of them is due. */ TODAY = "2026-10-16", SPAN = daysBetween(FIRST, LAST);
 const order = (no: string, customer: string, placed: string, shipped: string, amount: number): Order => ({ id: no, no, customer, product: "", placed, amount, shipments: [{ id: `${no}s`, date: shipped, invoice: "", amount }] });
 // Made-up orders. The sums below are worked out by the same code as in the product.
 const ORDERS = [order("2210", "Fulton Tool", "2026-04-06", "2026-05-20", 1_420_000), order("2218", "Granite Mechanical", "2026-04-24", "2026-06-29", 3_860_000), order("2231", "Linden Equipment", "2026-05-11", "2026-08-06", 1_472_000), order("2239", "Fulton Tool", "2026-06-02", "2026-07-17", 2_875_500), order("2244", "Prairie Supply", "2026-06-15", "2026-09-22", 5_210_000), order("2260", "Harbor Fluid", "2026-07-20", "2026-08-28", 905_000)];
@@ -23,7 +23,7 @@ export function Wall() {
   const results = check(ORDERS.flatMap((o) => earnings(terms, o)), [], FIRST).results;
   const c = claim({ terms, orders: ORDERS, quotes: [], results, ending: { end, by: "principal", noticeDays: null, handledMoney: false, noticeEnd: null }, state: null, today: TODAY });
   const strips = c.items.map((i): Strip => { const e = i.result.earning; return { id: e.id, name: e.customer, from: e.placed!, to: e.shipped, amount: i.unpaid, group: e.shipped! <= end ? "paid" : i.group }; });
-  const sum = (g: Group) => strips.filter((s) => s.group === g).reduce((t, s) => t + s.amount, 0), at = strips.filter((s) => s.group === "owed").length, ask = strips.filter((s) => s.group === "decide").length;
+  const sum = (g: Group) => strips.filter((s) => s.group === g).reduce((t, s) => t + (s.amount ?? 0), 0), at = strips.filter((s) => s.group === "owed").length, ask = strips.filter((s) => s.group === "decide").length;
   return (
     <div className="wall">
       <div className="grab"><Planner label="Six made-up orders on a wall planner, with a tape on the day the line ended" strips={strips} end={end} first={FIRST} last={LAST} />

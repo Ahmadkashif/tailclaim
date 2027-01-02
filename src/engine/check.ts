@@ -1,4 +1,4 @@
-import { commission, type Earning, plain, rateFor } from "./commission.ts";
+import { commission, type Earning, nearFor, nearWords, plain, rateFor } from "./commission.ts";
 import { dollars } from "./money.ts";
 import { counted, sameDays, together, ways } from "./same-day.ts";
 import type { Line, Rate, Terms } from "./types.ts";
@@ -8,7 +8,7 @@ export type Result = {
   state: "right" | "short" | "over" | "missing" | "not-due" | "waiting" | "no-rate";
   why: string[];
 };
-export type Loose = { line: Line; why: "no order" | "same line twice" | "taken back"; near: string[] };
+export type Loose = { line: Line; why: "no order" | "same line twice" | "taken back" | "twice, then back"; near: string[] };
 export type Checked = { results: Result[]; loose: Loose[]; short: number; over: number };
 
 const number = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "").replace(/^([a-z]*)0+(?=\w)/, "$1");
@@ -36,10 +36,18 @@ function match(earned: Earning[], lines: Line[]): Match {
     todo = next;
   }
   for (const l of todo) {
-    const home = real.filter((e) => same(e.invoice, l.invoice) || (!l.invoice && same(e.orderNo, l.order))), e = home.find((x) => sign(x, l)) ?? home[0];
-    const twin = e && taken.get(e.id)!.find((x) => x.commission === l.commission && x.sales === l.sales);
-    if (e && twin) loose.push({ line: l, why: "same line twice", near: [e.id] });
-    else if (e && l.commission < 0) loose.push({ line: l, why: "taken back", near: [e.id] });
+    const home = real.filter((e) => same(e.invoice, l.invoice) || (!l.invoice && same(e.orderNo, l.order)) || (l.commission < 0 && !e.invoice && same(e.orderNo, l.order))), on = (e: Earning) => taken.get(e.id)!;
+    /** How often the amount was paid and not taken back again. */
+    const held = (e: Earning, sum: number) => on(e).filter((x) => x.commission === sum).length - on(e).filter((x) => x.commission === -sum).length;
+    if (l.commission < 0) {
+      // Money taken back is money not received. Only a line that was paid twice by mistake may go without a loss.
+      const extra = loose.find((x) => x.why === "same line twice" && x.line.commission === -l.commission && home.some((e) => e.id === x.near[0]));
+      const e = home.find((x) => held(x, -l.commission) > 0) ?? home.find((x) => sign(x, l)) ?? home[0];
+      if (extra) { extra.why = "twice, then back"; loose.push({ line: l, why: "twice, then back", near: extra.near }); } else if (e) give(e, l); else left.push(l);
+      continue;
+    }
+    const e = home.find((x) => sign(x, l)) ?? home[0];
+    if (e && on(e).some((x) => x.sales === l.sales) && held(e, l.commission) > 0) loose.push({ line: l, why: "same line twice", near: [e.id] });
     else if (e) give(e, l);
     else left.push(l);
   }
@@ -50,11 +58,17 @@ const payable = (e: Earning, through: string) => !!e.earned && (e.due ?? e.earne
 
 function judge(e: Earning, ls: Line[], through: string): Result {
   const paid = ls.reduce((n, l) => n + l.commission, 0), short = e.commission - paid;
-  if (!e.rate) return { earning: e, lines: ls, paid, short: 0, state: "no-rate", why: [e.clash.length ? `The agreement has ${e.clash.length === 2 ? "two" : e.clash.length} rates for this sale that begin on the same day: ${e.clash.map(rateWords).join(" and ")}. Settle which one counts first.` : "The agreement has no rate for this customer, product and date."] };
-  if (ls.length) return { earning: e, lines: ls, paid, short, state: short === 0 ? "right" : short > 0 ? "short" : "over", why: short === 0 ? [] : reasons(e, ls, paid) };
+  if (!e.rate) return { earning: e, lines: ls, paid, short: 0, state: "no-rate", why: [e.near ? nearWords(e.near) : e.clash.length ? `The agreement has ${e.clash.length === 2 ? "two" : e.clash.length} rates for this sale that begin on the same day: ${e.clash.map(rateWords).join(" and ")}. Settle which one counts first.` : "The agreement has no rate for this customer, product and date."] };
+  if (ls.length) return { earning: e, lines: ls, paid, short, state: short === 0 ? "right" : short > 0 ? "short" : "over", why: short === 0 ? [] : why(e, ls, short) };
   if (!e.earned) return { earning: e, lines: ls, paid, short: 0, state: "waiting", why: [e.shipped ? "Shipped, but we don't have the day the customer paid." : "Not shipped yet."] };
   const late = payable(e, through);
   return { earning: e, lines: ls, paid, short: late ? short : 0, state: late ? "missing" : "not-due", why: [late ? "It is on no statement up to this one." : `Payment is due on ${e.due ?? "a day the agreement does not name"}.`] };
+}
+
+/** What was taken back comes first, and then what was wrong with the payment itself. */
+function why(e: Earning, ls: Line[], short: number): string[] {
+  const back = e.commission >= 0 && short > 0 ? ls.filter((l) => l.commission < 0) : [], rest = ls.filter((l) => !back.includes(l)), paid = rest.reduce((n, l) => n + l.commission, 0);
+  return [...(back.length ? [`${dollars(-back.reduce((n, l) => n + l.commission, 0))} of commission was taken back, and no return on the order explains it.`] : []), ...(paid === e.commission ? [] : rest.length ? reasons(e, rest, paid) : ["No statement shows it as paid."])];
 }
 
 /** The statement's lines beside what the agreement says. `through` is the last day the statements cover. Lines of one day stay in the order given. */
@@ -96,7 +110,7 @@ export function check(earned: Earning[], lines: Line[], through: string): Checke
   const order = (a: Line, b: Line) => place.get(a)! - place.get(b)!, done = earned.map((e) => results.get(e.id)!), real = done.map((r) => r.earning).filter((e) => e.earned || e.shipped);
   const loose = all.loose.sort((a, b) => order(a.line, b.line));
   for (const l of all.left.sort(order)) {
-    const near = real.filter((e) => !results.get(e.id)!.lines.length && plain(e.customer) === plain(l.customer) && (sameSales(e, l) || e.commission === l.commission)).map((e) => e.id);
+    const near = real.filter((e) => plain(e.customer) === plain(l.customer) && (l.commission < 0 ? results.get(e.id)!.paid === -l.commission : !results.get(e.id)!.lines.length && (sameSales(e, l) || e.commission === l.commission))).map((e) => e.id);
     loose.push({ line: l, why: l.commission < 0 ? "taken back" : "no order", near });
   }
   return { results: done, loose, short: sum(done.filter((r) => r.state === "short" || r.state === "missing")), over: 0 - sum(done.filter((r) => r.state === "over")) };
@@ -123,7 +137,7 @@ const trim = (n: number) => String(Math.round(n * 100) / 100);
 
 /** A line with no order on file can still be checked against the rate: its own sales times the agreement's percent. */
 export function alone(terms: Terms, l: Line): { want: number; pct: number; short: number } | null {
-  if (l.sales === null) return null;
+  if (l.sales === null || nearFor(terms, l.customer, "", l.date)) return null;
   const rate = rateFor(terms, l.customer, "", l.date);
   if (!rate || rate.tiers?.length) return null;
   const want = commission(rate, l.sales, terms.split);
